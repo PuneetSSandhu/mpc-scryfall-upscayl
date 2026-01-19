@@ -17,7 +17,7 @@ UPSCAYL_ENABLE = 1
 STAMP_REMOVAL_ENABLE = 0
 
 # Path to the folder where Upscayl keeps its models
-MODELS = "/Users/sandh312/Downloads/realesrgan-ncnn-vulkan-20220424-macos/models"
+MODELS = ""
 
 # Directory used for caching upscaled images to avoid re-upscaling when we just want to re-format
 CACHE_DIR = "imgcache"
@@ -221,7 +221,7 @@ def process_card(card, frame, type, image_uris, face_number=None):
         pad = 40 * UPSCALE_FACTOR  # Pad image by 1/8th of inch on each edge
         bordertol = 32  # Overfill onto existing border by 32px to remove white corners
 
-        if card["full_art"]:
+        if card["border_color"] == "borderless":
             print("Full art card identified")
             bordertol = 0
             pad = 0
