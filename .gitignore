@@ -1,6 +1,24 @@
-.vscode
+# Python bytecode and local environments
 __pycache__/
+*.py[cod]
+*.egg-info/
+.venv*/
+venv/
+env/
+
+# Virtual environment accidentally created at the repository root
+/bin/
+/include/
+/lib/
+/pyvenv.cfg
+
+# Generated Python outputs
 imgcache/
 formatted/
-*_upscayld
-cards.txt
+upscayld/
+python/imgcache/
+python/formatted/
+python/upscayld/
+
+# Local operating-system files
+.DS_Store

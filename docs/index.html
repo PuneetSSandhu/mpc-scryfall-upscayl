@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta
+      name="description"
+      content="Search Scryfall and keep a local list of Magic: The Gathering cards."
+    >
+    <meta name="theme-color" content="#11151d">
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; connect-src 'self' https://api.scryfall.com https://cards.scryfall.io; img-src 'self' https://cards.scryfall.io blob:; style-src 'self'; script-src 'self'; worker-src 'self'; base-uri 'self'; object-src 'none'"
+    >
+    <title>Scryfall Card Library</title>
+    <link rel="icon" href="./favicon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="./styles.css">
+    <script type="module" src="./app.js?v=8"></script>
+  </head>
+  <body>
+    <div class="page-shell">
+      <header class="site-header">
+        <a class="brand" href="./" aria-label="Scryfall Card Library home">
+          <span class="brand-mark" aria-hidden="true">M</span>
+          <span>MPC Scryfall Library</span>
+        </a>
+        <a
+          class="header-link"
+          href="https://scryfall.com"
+          target="_blank"
+          rel="noopener noreferrer"
+        >Scryfall ↗</a>
+      </header>
+
+      <main>
+        <section class="intro">
+          <p class="eyebrow">A browser-only card catalog</p>
+          <h1>Find your next cards.</h1>
+          <p class="intro-copy">
+            Search by card name or Scryfall syntax, keep a list in this browser,
+            and open the original card scans on Scryfall.
+          </p>
+          <p class="notice">
+            Original Scryfall scans are displayed untouched. Extended and
+            upscaled outputs retain copyright notices; optional security-stamp removal is available.
+          </p>
+        </section>
+
+        <section class="list-panel panel" aria-labelledby="list-heading">
+          <div class="panel-heading">
+            <div>
+              <p class="eyebrow">Your collection</p>
+              <h2 id="list-heading">Card search list</h2>
+            </div>
+            <span id="query-count" class="count-badge">0 searches</span>
+          </div>
+
+          <label class="sr-only" for="card-queries">Card names and searches</label>
+          <textarea
+            id="card-queries"
+            rows="7"
+            spellcheck="false"
+            placeholder="One card name or Scryfall search per line&#10;Arcane Signet&#10;Yuriko, the Tiger's Shadow s:CMM cn:690"
+          ></textarea>
+
+          <div class="list-actions">
+            <button id="search-button" class="button button-primary" type="button">
+              Search cards
+            </button>
+            <button id="prepare-button" class="button button-secondary" type="button" disabled>
+              Extend &amp; 2× upscale
+            </button>
+            <div class="stamp-options">
+              <label class="stamp-toggle" for="remove-security-stamps">
+                <input id="remove-security-stamps" type="checkbox" aria-controls="stamp-types">
+                <span>Remove security stamps</span>
+              </label>
+              <fieldset id="stamp-types" class="stamp-type-options" disabled>
+                <legend class="sr-only">Stamp types to remove</legend>
+                <label class="stamp-toggle" for="remove-oval-stamp">
+                  <input id="remove-oval-stamp" type="checkbox" checked>
+                  <span>Oval</span>
+                </label>
+                <label class="stamp-toggle" for="remove-triangle-stamp">
+                  <input id="remove-triangle-stamp" type="checkbox" checked>
+                  <span>Triangle</span>
+                </label>
+              </fieldset>
+            </div>
+            <button id="cancel-button" class="button button-danger" type="button" hidden>
+              Cancel
+            </button>
+            <span class="action-spacer"></span>
+            <label class="button button-secondary file-button" for="import-file">
+              Import .txt
+            </label>
+            <input id="import-file" class="sr-only" type="file" accept=".txt,text/plain">
+            <button id="export-button" class="button button-secondary" type="button">
+              Export list
+            </button>
+          </div>
+
+          <p class="help-text">
+            Plain names use exact matching. Search syntax such as
+            <code>s:mh3 t:creature</code> returns Scryfall’s first match.
+            Your list is saved locally in this browser.
+            Enable stamp removal to choose oval stamps, triangle stamps, or both. It applies the
+            next time images are prepared, only targets Scryfall-identified security stamps, and
+            retains copyright notices.
+          </p>
+        </section>
+
+        <section class="results-section" aria-labelledby="results-heading">
+          <div class="results-heading">
+            <div>
+              <p class="eyebrow">Search results</p>
+              <h2 id="results-heading">Cards</h2>
+            </div>
+            <p id="status" class="status" role="status" aria-live="polite">
+              Enter one or more searches to get started.
+            </p>
+          </div>
+
+          <div id="results" class="results-grid" aria-live="polite">
+            <div class="empty-state">
+              <span class="empty-icon" aria-hidden="true">✦</span>
+              <h3>Your results will appear here</h3>
+              <p>Card images link directly to their original Scryfall scans.</p>
+            </div>
+          </div>
+        </section>
+
+        <section id="prepared-section" class="results-section prepared-section" aria-labelledby="prepared-heading" hidden>
+          <div class="results-heading">
+            <div>
+              <p class="eyebrow">Local image processing</p>
+              <h2 id="prepared-heading">Extended &amp; upscaled cards</h2>
+            </div>
+            <p id="prepared-status" class="status" role="status" aria-live="polite"></p>
+          </div>
+          <p class="processing-note">
+            Images are processed in this browser. Bleed is added around the card and the result is resized to 2×;
+            original artwork and copyright notices are retained; the optional security-stamp toggle alters only the identified stamp.
+          </p>
+          <div class="prepared-actions">
+            <span id="selection-count" class="selection-count" aria-live="polite">0 selected</span>
+            <button
+              id="select-all-button"
+              class="button button-secondary"
+              type="button"
+              disabled
+            >Select all</button>
+            <button
+              id="download-all-button"
+              class="button button-secondary"
+              type="button"
+              disabled
+            >Download all</button>
+            <button
+              id="download-selected-button"
+              class="button button-primary"
+              type="button"
+              disabled
+            >Download selected items</button>
+          </div>
+          <div id="prepared-results" class="results-grid"></div>
+        </section>
+      </main>
+
+      <footer class="site-footer">
+        <p>
+          Card data and images are provided by
+          <a href="https://scryfall.com" target="_blank" rel="noopener noreferrer">Scryfall</a>.
+          This static app sends searches directly to Scryfall; it has no server.
+        </p>
+        <p>Magic: The Gathering is © Wizards of the Coast. All rights belong to their owners.</p>
+      </footer>
+    </div>
+  </body>
+</html>

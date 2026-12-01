@@ -1,8 +1,0 @@
-python
-imageio
-numpy
-Scrython
-sys
-glob
-upscayl-bin
-subprocess

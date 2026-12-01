@@ -1,0 +1,8 @@
+{
+  "python-envs.defaultEnvManager": "ms-python.python:system",
+  "python.defaultInterpreterPath": "${workspaceFolder}/.venv312/bin/python",
+  "code-runner.executorMap": {
+    "python": "\"$pythonPath\" -u $fullFileName"
+  },
+  "code-runner.runInTerminal": true
+}

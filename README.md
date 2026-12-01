@@ -1,23 +1,22 @@
-# mpc-scryfall
+# MPC Scryfall Card Prep
 
 _Adapted from [woogerboy21/mpc-scryfall](https://github.com/woogerboy21/mpc-scryfall)._
 
-Simple tool to retrieve Scryfall scans of MTG cards, upscale the image using `upscayl` (open source free local upscayler), and remove the copyright to get the image ready for MPC.
+The primary project is a JavaScript browser app for searching Scryfall and preparing card images. It runs in the browser, needs no Python installation, and preserves copyright notices. The optional Python desktop formatter remains available for the original Upscayl-based workflow.
 
-## Requirements
+## Browser app
 
-- Basic knowledge on how to run Python.
-- An internet connection (it uses Scryfall).
-- An installation of [Upscayl](https://upscayl.org/download) and the locaton of the binary `upscayl-bin`.
-- Location of the model you want to use to upscale the cards. [Models](https://github.com/xinntao/Real-ESRGAN)
+The app lives in [`docs/`](./docs/). It searches Scryfall and displays the original card images; search lists are saved in the current browser and can be imported or exported as text files.
 
-## Usage Guide
+After searching, **Extend & 2× upscale** fills rounded corners from nearby edge colors, uses standard color bleed for cards with a uniform solid-color edge (including some borderless full-art scans), or mirrored bleed for borderless scans without a solid-color edge. It then resizes the image in the browser. An optional master toggle enables removal of Scryfall-identified oval or triangular security stamps; choose either type or both, including common and uncommon Universes Beyond triangle-stamp cards. Copyright notices and other image content are retained. Prepared images show the credited artist when Scryfall provides one. Select prepared images individually or toggle **Select all** / **Deselect all**; use **Download selected items** for the selection or **Download all** for every prepared image.
 
-1. Install the python packages listed in `requirements.txt`.
-1. List all the cards that you want to download in the `cards.txt` file at the root of the repository.
-1. Run `python scryfall_formatter.py` optionally you can give it a parameter to create a new directory for the upscayled images i.e. `python scryfall_formatter.py Gwenom`.
+The browser uses its high-quality Canvas resampler rather than Pillow's exact Lanczos implementation or an AI Upscayl model. It has no Python or backend dependency. For local testing, serve `docs/` with any static HTTP server; for example, run `python3 -m http.server 8000 --directory docs` and open `http://localhost:8000`.
 
-### How to Search for a Specific Version or Set of a Card
+### Publish
+
+Push the repository to GitHub, then select **Settings → Pages → Build and deployment → GitHub Actions**. The workflow at [`.github/workflows/pages.yml`](./.github/workflows/pages.yml) deploys the `docs/` folder on pushes to `main` or `master`. The page calls the public Scryfall API directly from the browser.
+
+### Search for a specific version or set
 
 **Set-specific searches**: To search within a particular set, add `s:` after the card name followed by the set code.
 
@@ -27,11 +26,45 @@ Simple tool to retrieve Scryfall scans of MTG cards, upscale the image using `up
 
 - Example: `Yuriko, the Tiger's Shadow s:CMM cn:690`
 
+### Image processing notes
+
+- Retro cards can be imported but the copyright is not removed.
+- Full-art scans with a uniform solid-color edge use standard color bleed; other borderless scans use mirrored bleed.
+
+## Optional Python desktop formatter
+
+The Python tools are grouped under [`python/`](./python/) and remain available for the Upscayl-based image-processing workflow. They are separate from the primary browser app. The standalone ComfyUI helper is in [`python/tools/`](./python/tools/).
+
+### Requirements
+
+- Python 3.12 with Tkinter available.
+- An internet connection (it uses Scryfall).
+- An installation of [Upscayl](https://upscayl.org/download) and the location of the binary `upscayl-bin`.
+- The location of the model you want to use to upscale the cards. [Models](https://github.com/xinntao/Real-ESRGAN)
+
+Install Python 3.12 from a distribution that includes Tcl/Tk (the official macOS installer is one option). Confirm Tkinter is available with `python3.12 -m tkinter`, then set up the project environment:
+
+```sh
+python3.12 -m venv .venv312
+source .venv312/bin/activate
+python -m pip install -r python/requirements.txt
+```
+
+Run the graphical interface with `python python/gui.py`. The card list is `python/cards.txt`. To use the command-line formatter, run it from its working directory:
+
+```sh
+cd python
+python scryfall_formatter.py
+```
+
+The formatter optionally accepts a parameter to create a separate directory for the upscaled images, e.g. `python scryfall_formatter.py Gwenom`.
+
+The first GUI launch opens a setup wizard for the Python executable, formatter script, and working folder. The selected folder is used for `cards.txt`, the image cache, and generated outputs; the default working folder is `python/`. Setup is saved in the current user's application configuration directory; later launches skip the wizard. Delete `config.json` there if you need to run setup again:
+
+- Windows: `%APPDATA%\MPC Scryfall Upscayl\config.json`
+- macOS: `~/Library/Application Support/MPC Scryfall Upscayl/config.json`
+- Linux: `$XDG_CONFIG_HOME/MPC Scryfall Upscayl/config.json` (defaults to `~/.config`)
+
 ### Why are output images from Replicate cached?
 
-In case you want to modify the posprocessing logic for every script execution. For example, you might decide that you want to use a different way of removing the copyright and the holographic stamp.
-
-## Notes
-
-- Retro cards can be imported but the copyright is not removed
-- Full art cards cannot be extended unless they have black borders, if you try full art cards entended borders will overlap with the artwork.
+In case you want to modify the postprocessing logic for every script execution. For example, you might decide that you want to use a different way of removing the copyright and the holographic stamp.
