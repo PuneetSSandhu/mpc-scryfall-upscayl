@@ -14,8 +14,8 @@
     >
     <title>Scryfall Card Library</title>
     <link rel="icon" href="./favicon.svg" type="image/svg+xml">
-    <link rel="stylesheet" href="./styles.css">
-    <script type="module" src="./app.js?v=8"></script>
+    <link rel="stylesheet" href="./styles.css?v=5">
+    <script type="module" src="./app.js?v=27"></script>
   </head>
   <body>
     <div class="page-shell">
@@ -92,7 +92,7 @@
             </button>
             <span class="action-spacer"></span>
             <label class="button button-secondary file-button" for="import-file">
-              Import .txt
+              Import deck/list
             </label>
             <input id="import-file" class="sr-only" type="file" accept=".txt,text/plain">
             <button id="export-button" class="button button-secondary" type="button">
@@ -101,9 +101,21 @@
           </div>
 
           <p class="help-text">
+            Import a plain-text deck export from Moxfield, Archidekt, or similar
+            services with set codes. Collector numbers identify exact printings
+            when available; without one, the matching card from that set is used,
+            so verify its printing in the results. Repeated copies are collapsed.
+            Paste a deck export and press Search to normalize it too; blank and
+            duplicate lines are removed, and unrecognized rows are skipped.
+            Existing card-search text files still work.
             Plain names use exact matching. Search syntax such as
             <code>s:mh3 t:creature</code> returns Scryfall’s first match.
-            Your list is saved locally in this browser.
+            Use each result’s Printing dropdown to switch editions; the list is
+            fetched from Scryfall only when opened and cached for this page session.
+            Exact set-and-collector searches are combined into browser-safe
+            Scryfall requests; image files themselves load only when displayed.
+            Your list is saved locally in this browser, and successful card
+            data is cached here for 24 hours.
             Enable stamp removal to choose oval stamps, triangle stamps, or both. It applies the
             next time images are prepared, only targets Scryfall-identified security stamps, and
             retains copyright notices.

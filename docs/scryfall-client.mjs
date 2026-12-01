@@ -1,0 +1,530 @@
+const API_ROOT = "https://api.scryfall.com";
+const MAX_RATE_LIMIT_RETRIES = 3;
+const MIN_RETRY_DELAY_MS = 10000;
+const INITIAL_RETRY_DELAY_MS = 10000;
+const MAX_RETRY_DELAY_MS = 40000;
+const MAX_FETCH_RETRIES = 2;
+const MAX_BATCH_QUERY_LENGTH = 900;
+const CARD_CACHE_INDEX_STORAGE_KEY = "mpc-scryfall-card-cache-index-v1";
+const CARD_CACHE_ENTRY_STORAGE_PREFIX = "mpc-scryfall-card-cache-entry-v1:";
+const CARD_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const MAX_CACHED_CARDS = 200;
+const printingsCache = new Map();
+
+export { CARD_CACHE_TTL_MS };
+
+export class ScryfallRateLimitError extends Error {
+  constructor() {
+    super(
+      `Scryfall continued rate limiting this search after ${MAX_RATE_LIMIT_RETRIES} retries.`,
+    );
+    this.name = "ScryfallRateLimitError";
+  }
+}
+
+export class ScryfallFetchError extends Error {
+  constructor() {
+    super(
+      "The browser could not read Scryfall's response. This may be a temporary network, CORS, or API throttling issue.",
+    );
+    this.name = "ScryfallFetchError";
+  }
+}
+
+function getRetryDelay(response, retryNumber) {
+  const retryAfter = response.headers?.get("Retry-After")?.trim();
+  if (retryAfter) {
+    const seconds = Number(retryAfter);
+    if (Number.isFinite(seconds)) {
+      return Math.max(MIN_RETRY_DELAY_MS, seconds * 1000);
+    }
+
+    const retryAt = Date.parse(retryAfter);
+    if (Number.isFinite(retryAt)) {
+      return Math.max(MIN_RETRY_DELAY_MS, retryAt - Date.now());
+    }
+  }
+
+  return Math.min(
+    INITIAL_RETRY_DELAY_MS * 2 ** (retryNumber - 1),
+    MAX_RETRY_DELAY_MS,
+  );
+}
+
+function waitForRetry(milliseconds, signal) {
+  return new Promise((resolve, reject) => {
+    let timeoutId;
+    const onAbort = () => {
+      clearTimeout(timeoutId);
+      signal.removeEventListener("abort", onAbort);
+      reject(new DOMException("Search cancelled.", "AbortError"));
+    };
+
+    if (signal?.aborted) {
+      onAbort();
+      return;
+    }
+
+    timeoutId = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, milliseconds);
+    signal?.addEventListener("abort", onAbort, { once: true });
+    if (signal?.aborted) onAbort();
+  });
+}
+
+function makeSearchUrl(query) {
+  const path = /[:=]/.test(query) ? "/cards/search" : "/cards/named";
+  const params = new URLSearchParams();
+  params.set(path.endsWith("/search") ? "q" : "exact", query);
+  if (path.endsWith("/search")) params.set("unique", "cards");
+  return `${API_ROOT}${path}?${params.toString()}`;
+}
+
+async function fetchScryfallJson(
+  url,
+  signal,
+  {
+    fetchImpl = fetch,
+    wait = waitForRetry,
+    onRetry = () => {},
+    beforeFetch = async () => {},
+  } = {},
+) {
+  let retryNumber = 0;
+  let fetchRetryNumber = 0;
+  while (true) {
+    let response;
+    try {
+      await beforeFetch(signal);
+      response = await fetchImpl(url, {
+        headers: { Accept: "application/json" },
+        signal,
+      });
+    } catch (error) {
+      if (error.name === "AbortError") throw error;
+      if (!(error instanceof TypeError)) throw error;
+      if (fetchRetryNumber >= MAX_FETCH_RETRIES) {
+        throw new ScryfallFetchError();
+      }
+
+      fetchRetryNumber += 1;
+      const delayMs = INITIAL_RETRY_DELAY_MS * 2 ** (fetchRetryNumber - 1);
+      onRetry({
+        reason: "network",
+        retryNumber: fetchRetryNumber,
+        maxRetries: MAX_FETCH_RETRIES,
+        delayMs,
+      });
+      await wait(delayMs, signal);
+      continue;
+    }
+
+    if (response.status === 429) {
+      if (retryNumber >= MAX_RATE_LIMIT_RETRIES) {
+        throw new ScryfallRateLimitError();
+      }
+
+      retryNumber += 1;
+      const delayMs = getRetryDelay(response, retryNumber);
+      onRetry({
+        reason: "rate-limit",
+        retryNumber,
+        maxRetries: MAX_RATE_LIMIT_RETRIES,
+        delayMs,
+      });
+      await wait(delayMs, signal);
+      continue;
+    }
+
+    let data;
+    try {
+      data = await response.json();
+    } catch {
+      throw new Error(
+        `Scryfall returned an unreadable response (${response.status}).`,
+      );
+    }
+
+    if (!response.ok) {
+      throw new Error(data.details || `Scryfall request failed (${response.status}).`);
+    }
+
+    return data;
+  }
+}
+
+function getCacheStorage(storage, onCacheError) {
+  if (storage !== undefined) return storage;
+  try {
+    return globalThis.localStorage;
+  } catch (error) {
+    onCacheError(error);
+    return null;
+  }
+}
+
+function isFreshCacheEntry(entry, now) {
+  return (
+    entry &&
+    typeof entry.query === "string" &&
+    Number.isFinite(entry.storedAt) &&
+    now >= entry.storedAt &&
+    now - entry.storedAt < CARD_CACHE_TTL_MS &&
+    entry.card?.object === "card"
+  );
+}
+
+function getCacheEntryStorageKey(query) {
+  return `${CARD_CACHE_ENTRY_STORAGE_PREFIX}${encodeURIComponent(query)}`;
+}
+
+function loadCacheIndex(storage, onCacheError) {
+  if (!storage) return [];
+  try {
+    const serialized = storage.getItem(CARD_CACHE_INDEX_STORAGE_KEY);
+    if (!serialized) return [];
+
+    const index = JSON.parse(serialized);
+    if (!Array.isArray(index) || index.some((query) => typeof query !== "string")) {
+      throw new Error("The saved Scryfall cache index has an invalid format.");
+    }
+    return index.slice(-MAX_CACHED_CARDS);
+  } catch (error) {
+    onCacheError(error);
+    return [];
+  }
+}
+
+function removeCacheEntry(query, storage, onCacheError) {
+  try {
+    storage.removeItem(getCacheEntryStorageKey(query));
+  } catch (error) {
+    onCacheError(error);
+  }
+}
+
+function readCachedCard(query, storage, now, onCacheError) {
+  if (!storage) return null;
+
+  let serialized;
+  try {
+    serialized = storage.getItem(getCacheEntryStorageKey(query));
+  } catch (error) {
+    onCacheError(error);
+    return null;
+  }
+  if (!serialized) return null;
+
+  let entry;
+  try {
+    entry = JSON.parse(serialized);
+  } catch (error) {
+    onCacheError(error);
+    removeCacheEntry(query, storage, onCacheError);
+    return null;
+  }
+
+  if (entry?.query !== query || entry?.card?.object !== "card") {
+    onCacheError(new Error("A saved Scryfall cache entry has an invalid format."));
+    removeCacheEntry(query, storage, onCacheError);
+    return null;
+  }
+  if (!isFreshCacheEntry(entry, now)) {
+    removeCacheEntry(query, storage, onCacheError);
+    return null;
+  }
+  return entry.card;
+}
+
+function writeCachedCard(query, card, storage, now, onCacheError) {
+  if (!storage) return;
+
+  const index = loadCacheIndex(storage, onCacheError).filter(
+    (cachedQuery) => cachedQuery !== query,
+  );
+  while (index.length >= MAX_CACHED_CARDS) {
+    removeCacheEntry(index.shift(), storage, onCacheError);
+  }
+
+  try {
+    storage.setItem(
+      getCacheEntryStorageKey(query),
+      JSON.stringify({ query, storedAt: now, card }),
+    );
+    index.push(query);
+    storage.setItem(CARD_CACHE_INDEX_STORAGE_KEY, JSON.stringify(index));
+  } catch (error) {
+    onCacheError(error);
+  }
+}
+
+export async function fetchScryfallCard(
+  query,
+  signal,
+  options = {},
+) {
+  const {
+    fetchImpl = fetch,
+    wait = waitForRetry,
+    onRetry = () => {},
+    onCacheHit = () => {},
+    onCacheError = () => {},
+    storage,
+    now = Date.now,
+    beforeFetch = async () => {},
+  } = options;
+  const cacheStorage = getCacheStorage(storage, onCacheError);
+  const cachedCard = readCachedCard(query, cacheStorage, now(), onCacheError);
+  if (cachedCard) {
+    onCacheHit();
+    return cachedCard;
+  }
+
+  const data = await fetchScryfallJson(makeSearchUrl(query), signal, {
+    fetchImpl,
+    wait,
+    onRetry,
+    beforeFetch,
+  });
+  if (data.object === "list") {
+    const firstCard = data.data?.[0];
+    if (!firstCard) throw new Error("Scryfall returned no matching cards.");
+    writeCachedCard(query, firstCard, cacheStorage, now(), onCacheError);
+    return firstCard;
+  }
+
+  writeCachedCard(query, data, cacheStorage, now(), onCacheError);
+  return data;
+}
+
+function parseCollectionQuery(query) {
+  const match = query.match(
+    /^(.*?)\s+set:([a-z\d]{2,8})\s+cn:([a-z\d.*\/\-\u2605]+)$/i,
+  );
+  const name = match?.[1]?.trim();
+  if (!match || !name || /[:"]/.test(name)) return null;
+
+  const set = match[2].toLowerCase();
+  const collectorNumber = match[3];
+  return {
+    query,
+    name,
+    set,
+    collectorNumber,
+    key: `${set}:${collectorNumber.toLowerCase()}`,
+  };
+}
+
+function makeBatchSearchQuery(entries) {
+  return entries
+    .map(({ name, set, collectorNumber }) => {
+      const searchableCollectorNumber = collectorNumber.replace(/★+$/u, "");
+      return `(name:"${name}" set:${set} cn:${searchableCollectorNumber})`;
+    })
+    .join(" or ");
+}
+
+function makeBatchSearchUrl(query) {
+  const params = new URLSearchParams();
+  params.set("q", query);
+  params.set("unique", "prints");
+  return `${API_ROOT}/cards/search?${params.toString()}`;
+}
+
+function splitPrintingQueries(entries) {
+  const batches = [];
+  let batch = [];
+  for (const entry of entries) {
+    const candidate = [...batch, entry];
+    if (
+      batch.length > 0 &&
+      makeBatchSearchQuery(candidate).length > MAX_BATCH_QUERY_LENGTH
+    ) {
+      batches.push(batch);
+      batch = [entry];
+    } else {
+      batch = candidate;
+    }
+  }
+  if (batch.length > 0) batches.push(batch);
+  return batches;
+}
+
+export function getBatchablePrintingQueries(queries) {
+  return queries.filter((query) => parseCollectionQuery(query));
+}
+
+export async function fetchScryfallCardsBatch(
+  queries,
+  signal,
+  options = {},
+) {
+  const {
+    fetchImpl = fetch,
+    wait = waitForRetry,
+    onRetry = () => {},
+    onCacheHit = () => {},
+    onCacheError = () => {},
+    storage,
+    now = Date.now,
+    beforeFetch = async () => {},
+  } = options;
+  const cards = new Map();
+  const errors = new Map();
+  const parsedQueries = queries
+    .map(parseCollectionQuery)
+    .filter((entry) => entry !== null);
+  const cacheStorage = getCacheStorage(storage, onCacheError);
+  const uncachedQueries = [];
+
+  for (const entry of parsedQueries) {
+    const cachedCard = readCachedCard(
+      entry.query,
+      cacheStorage,
+      now(),
+      onCacheError,
+    );
+    if (cachedCard) {
+      cards.set(entry.query, cachedCard);
+      onCacheHit();
+    } else {
+      uncachedQueries.push(entry);
+    }
+  }
+
+  const batches = splitPrintingQueries(uncachedQueries);
+  for (let batchIndex = 0; batchIndex < batches.length; batchIndex += 1) {
+    const batch = batches[batchIndex];
+    try {
+      let nextPage = makeBatchSearchUrl(makeBatchSearchQuery(batch));
+      const cardsByPrinting = new Map();
+      while (nextPage) {
+        const data = await fetchScryfallJson(nextPage, signal, {
+          fetchImpl,
+          wait,
+          onRetry,
+          beforeFetch,
+        });
+        if (data.object !== "list" || !Array.isArray(data.data)) {
+          throw new Error("Scryfall returned an invalid card search list.");
+        }
+
+        for (const card of data.data) {
+          if (
+            card?.object !== "card" ||
+            typeof card.set !== "string" ||
+            typeof card.collector_number !== "string" ||
+            typeof card.name !== "string"
+          ) {
+            throw new Error("Scryfall returned an invalid card in the search list.");
+          }
+          const key =
+            `${card.set.toLowerCase()}:${card.collector_number.toLowerCase()}`;
+          const matchingCards = cardsByPrinting.get(key) || [];
+          matchingCards.push(card);
+          cardsByPrinting.set(key, matchingCards);
+        }
+
+        if (data.has_more) {
+          if (typeof data.next_page !== "string") {
+            throw new Error("Scryfall did not provide the next search page.");
+          }
+          const pageUrl = new URL(data.next_page);
+          if (pageUrl.origin !== API_ROOT) {
+            throw new Error("Scryfall provided an invalid search page URL.");
+          }
+          nextPage = pageUrl.href;
+        } else {
+          nextPage = null;
+        }
+      }
+
+      for (const entry of batch) {
+        const matchingCards = cardsByPrinting.get(entry.key) || [];
+        const card =
+          matchingCards.find(
+            (item) => item.name.toLocaleLowerCase() === entry.name.toLocaleLowerCase(),
+          ) || (matchingCards.length === 1 ? matchingCards[0] : null);
+        if (!card) continue;
+        cards.set(entry.query, card);
+        writeCachedCard(entry.query, card, cacheStorage, now(), onCacheError);
+      }
+    } catch (error) {
+      if (error.name === "AbortError") throw error;
+      for (const entry of batch) errors.set(entry.query, error);
+      if (
+        error instanceof ScryfallRateLimitError ||
+        error instanceof ScryfallFetchError
+      ) {
+        for (const remainingBatch of batches.slice(batchIndex + 1)) {
+          for (const entry of remainingBatch) errors.set(entry.query, error);
+        }
+        break;
+      }
+    }
+  }
+
+  return { cards, errors };
+}
+
+export async function fetchScryfallPrintings(
+  card,
+  signal,
+  { fetchImpl = fetch, wait = waitForRetry, onRetry = () => {}, beforeFetch } = {},
+) {
+  if (typeof card?.prints_search_uri !== "string") {
+    throw new Error("Scryfall did not provide a printings search URL for this card.");
+  }
+
+  let nextUrl = card.prints_search_uri;
+  try {
+    if (new URL(nextUrl).origin !== API_ROOT) {
+      throw new Error("Scryfall provided an invalid printings search URL.");
+    }
+  } catch {
+    throw new Error("Scryfall provided an invalid printings search URL.");
+  }
+
+  const cacheKey = nextUrl;
+  const cachedPrintings = printingsCache.get(cacheKey);
+  if (cachedPrintings) return [...cachedPrintings];
+
+  const printings = [];
+  while (nextUrl) {
+    const pageUrl = new URL(nextUrl);
+    if (pageUrl.origin !== API_ROOT) {
+      throw new Error("Scryfall provided an invalid printings page URL.");
+    }
+
+    const list = await fetchScryfallJson(pageUrl.href, signal, {
+      fetchImpl,
+      wait,
+      onRetry,
+      beforeFetch,
+    });
+    if (list.object !== "list" || !Array.isArray(list.data)) {
+      throw new Error("Scryfall returned an invalid printings list.");
+    }
+    if (list.data.some((printing) => printing?.object !== "card")) {
+      throw new Error("Scryfall returned an invalid card in the printings list.");
+    }
+
+    printings.push(...list.data);
+    if (list.has_more) {
+      if (typeof list.next_page !== "string") {
+        throw new Error("Scryfall did not provide the next printings page.");
+      }
+      nextUrl = list.next_page;
+    } else {
+      nextUrl = null;
+    }
+  }
+
+  if (printings.length === 0) {
+    throw new Error("Scryfall returned no printings for this card.");
+  }
+  printingsCache.set(cacheKey, printings);
+  return [...printings];
+}

@@ -25,9 +25,13 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+      - name: Test import and Scryfall client
+        run: node --test tests/deck-import.test.mjs tests/scryfall-client.test.mjs
       - name: Validate browser app JavaScript
         run: |
           node --input-type=module --check < docs/app.js
+          node --input-type=module --check < docs/deck-import.mjs
+          node --input-type=module --check < docs/scryfall-client.mjs
           node --input-type=module --check < docs/image-processing.js
           node --input-type=module --check < docs/image-worker.js
       - name: Configure GitHub Pages

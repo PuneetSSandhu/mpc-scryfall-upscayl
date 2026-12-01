@@ -1,9 +1,21 @@
 "use strict";
 
 import { extendAndUpscale } from "./image-processing.js?v=8";
+import {
+  makePrintingQuery,
+  parseDeckText,
+  sanitizeSearchText,
+} from "./deck-import.mjs?v=8";
+import {
+  fetchScryfallCard,
+  fetchScryfallCardsBatch,
+  fetchScryfallPrintings,
+  getBatchablePrintingQueries,
+  ScryfallFetchError,
+  ScryfallRateLimitError,
+} from "./scryfall-client.mjs?v=9";
 
 const STORAGE_KEY = "mpc-scryfall-library-searches-v1";
-const API_ROOT = "https://api.scryfall.com";
 const RATE_LIMIT_DELAY_MS = 110;
 
 const queryInput = document.querySelector("#card-queries");
@@ -29,6 +41,8 @@ const downloadSelectedButton = document.querySelector("#download-selected-button
 
 let activeController = null;
 let foundCards = [];
+let cachedSearchKey = null;
+let nextPrintingRequestAt = 0;
 const outputUrls = new Set();
 const selectedOutputs = new Map();
 
@@ -111,38 +125,19 @@ function loadSearches() {
   updateQueryCount();
 }
 
-function makeSearchUrl(query) {
-  const path = /[:=]/.test(query) ? "/cards/search" : "/cards/named";
-  const params = new URLSearchParams();
-  params.set(path.endsWith("/search") ? "q" : "exact", query);
-  if (path.endsWith("/search")) params.set("unique", "cards");
-  return `${API_ROOT}${path}?${params.toString()}`;
-}
-
-async function findCard(query, signal) {
-  const response = await fetch(makeSearchUrl(query), {
-    headers: { Accept: "application/json" },
-    signal,
+function findCard(query, signal, options = {}) {
+  return fetchScryfallCard(query, signal, {
+    onRetry: ({ reason, retryNumber, maxRetries, delayMs }) => {
+      const message =
+        reason === "rate-limit"
+          ? "Scryfall rate-limited this request."
+          : "The browser could not read Scryfall's response (network/CORS).";
+      setStatus(
+        `${message} Retrying in ${Math.ceil(delayMs / 1000)}s (${retryNumber}/${maxRetries}): ${query}`,
+      );
+    },
+    ...options,
   });
-
-  let data;
-  try {
-    data = await response.json();
-  } catch {
-    throw new Error(`Scryfall returned an unreadable response (${response.status}).`);
-  }
-
-  if (!response.ok) {
-    throw new Error(data.details || `Scryfall request failed (${response.status}).`);
-  }
-
-  if (data.object === "list") {
-    const firstCard = data.data?.[0];
-    if (!firstCard) throw new Error("Scryfall returned no matching cards.");
-    return firstCard;
-  }
-
-  return data;
 }
 
 function cardFaces(card) {
@@ -168,9 +163,148 @@ function appendText(parent, tagName, className, text) {
   return element;
 }
 
+function formatPrinting(card) {
+  const setCode = card.set?.toUpperCase() || "Unknown set";
+  const collectorNumber = card.collector_number || "—";
+  const releaseYear = card.released_at?.slice(0, 4);
+  const language = card.lang?.toUpperCase() || "Unknown language";
+  const finishes = card.finishes?.length
+    ? ` · ${card.finishes.join("/")}`
+    : "";
+  return `${card.set_name || setCode} (${setCode}) · #${collectorNumber}` +
+    `${releaseYear ? ` · ${releaseYear}` : ""} · ${language}${finishes}`;
+}
+
+async function waitForPrintingRequest(signal) {
+  const now = Date.now();
+  const waitMs = Math.max(0, nextPrintingRequestAt - now);
+  nextPrintingRequestAt = Math.max(now, nextPrintingRequestAt) + 500;
+  if (waitMs > 0) await delay(waitMs, signal);
+}
+
+function applyPrintingSelection(card, query, article, select) {
+  if (activeController) {
+    select.value = article.dataset.cardId;
+    setStatus("Wait for the current search to finish before changing a printing.", "info");
+    return;
+  }
+
+  const resultIndex = foundCards.findIndex((result) => result.query === query);
+  if (resultIndex < 0) {
+    select.value = article.dataset.cardId;
+    setStatus("This search result is no longer available. Search again to refresh it.", "error");
+    return;
+  }
+  if (foundCards.some((result, index) => index !== resultIndex && result.card.id === card.id)) {
+    select.value = article.dataset.cardId;
+    setStatus("That printing is already in the search results.", "info");
+    return;
+  }
+
+  let newQuery;
+  try {
+    newQuery = makePrintingQuery(card);
+  } catch (error) {
+    select.value = article.dataset.cardId;
+    setStatus(error.message, "error");
+    return;
+  }
+
+  const lines = queryInput.value.split(/\r?\n/);
+  const lineIndex = lines.findIndex(
+    (line) => line.trim().toLocaleLowerCase() === query.toLocaleLowerCase(),
+  );
+  if (lineIndex < 0) {
+    select.value = article.dataset.cardId;
+    setStatus("Could not update the matching search-list entry.", "error");
+    return;
+  }
+
+  lines[lineIndex] = newQuery;
+  queryInput.value = lines.join("\n");
+  foundCards[resultIndex] = { card, query: newQuery };
+  saveSearches();
+  cachedSearchKey = JSON.stringify(getQueries());
+  clearPreparedResults();
+  article.replaceWith(makeCardResult(card, newQuery));
+  setStatus(
+    `Changed ${card.name} to ${formatPrinting(card)}. The search list was updated.`,
+    "success",
+  );
+}
+
+function makePrintingSelector(card, query, article) {
+  const control = document.createElement("label");
+  control.className = "printing-control";
+  appendText(control, "span", "printing-label", "Printing");
+
+  const select = document.createElement("select");
+  select.className = "printing-select";
+  select.setAttribute("aria-label", `Choose printing for ${card.name || query}`);
+  const currentOption = document.createElement("option");
+  currentOption.value = card.id;
+  currentOption.textContent = formatPrinting(card);
+  select.append(currentOption);
+  control.append(select);
+
+  const message = appendText(
+    control,
+    "span",
+    "printing-status",
+    "Open to load all printings.",
+  );
+  let printings;
+  let loading;
+
+  const loadPrintings = () => {
+    if (printings || loading) return loading;
+    message.textContent = "Loading all printings from Scryfall…";
+    loading = fetchScryfallPrintings(card, undefined, {
+      beforeFetch: waitForPrintingRequest,
+      onRetry: ({ retryNumber, maxRetries, delayMs }) => {
+        message.textContent =
+          `Retrying in ${Math.ceil(delayMs / 1000)}s (${retryNumber}/${maxRetries})…`;
+      },
+    })
+      .then((items) => {
+        printings = items.some((item) => item.id === card.id)
+          ? items
+          : [card, ...items];
+        select.replaceChildren();
+        for (const printing of printings) {
+          const option = document.createElement("option");
+          option.value = printing.id;
+          option.textContent = formatPrinting(printing);
+          select.append(option);
+        }
+        select.value = card.id;
+        message.textContent = `${printings.length} printings available.`;
+      })
+      .catch((error) => {
+        message.textContent = `Could not load printings: ${error.message} Open to retry.`;
+      })
+      .finally(() => {
+        loading = null;
+      });
+    return loading;
+  };
+
+  select.addEventListener("focus", loadPrintings);
+  select.addEventListener("pointerdown", loadPrintings);
+  select.addEventListener("click", loadPrintings);
+  select.addEventListener("change", () => {
+    const selected = printings?.find((item) => item.id === select.value);
+    if (selected && selected.id !== article.dataset.cardId) {
+      applyPrintingSelection(selected, query, article, select);
+    }
+  });
+  return control;
+}
+
 function makeCardResult(card, query) {
   const article = document.createElement("article");
   article.className = "card-result";
+  article.dataset.cardId = card.id;
 
   const header = document.createElement("header");
   header.className = "card-result-header";
@@ -182,8 +316,10 @@ function makeCardResult(card, query) {
     `${card.set_name || card.set?.toUpperCase() || "Unknown set"} · ${card.collector_number || "—"}`,
   );
   article.append(header);
+  article.append(makePrintingSelector(card, query, article));
 
   const faces = cardFaces(card);
+  if (faces.length > 1) article.classList.add("card-result--double-face");
   if (faces.length === 0) {
     appendText(article, "p", "face-label", "Scryfall did not provide an image for this card.");
   }
@@ -275,7 +411,15 @@ function makeOutputName(card, faceIndex, faceCount) {
   );
 }
 
-function appendPreparedImage(card, query, face, faceIndex, faceCount, blob) {
+function appendPreparedImage(
+  card,
+  query,
+  face,
+  faceIndex,
+  faceCount,
+  blob,
+  container = preparedResults,
+) {
   const url = URL.createObjectURL(blob);
   outputUrls.add(url);
   const fileName = makeOutputName(card, faceIndex, faceCount);
@@ -361,8 +505,15 @@ function appendPreparedImage(card, query, face, faceIndex, faceCount, blob) {
   download.textContent = "Download PNG";
   footer.append(download);
   article.append(footer);
-  preparedResults.append(article);
+  appendPreparedItem(container, article);
   updateSelectionControls();
+}
+
+function appendPreparedItem(container, item) {
+  if (container !== preparedResults && !container.isConnected) {
+    preparedResults.append(container);
+  }
+  container.append(item);
 }
 
 function downloadSelectedImages() {
@@ -397,12 +548,12 @@ function requestDownloads(downloads, description) {
     "Allow multiple downloads if your browser prompts.";
 }
 
-function appendPreparedError(label, error) {
+function appendPreparedError(label, error, container = preparedResults) {
   const item = document.createElement("article");
   item.className = "error-result";
   appendText(item, "strong", "", `Could not prepare: ${label}`);
   appendText(item, "p", "", error.message || String(error));
-  preparedResults.append(item);
+  appendPreparedItem(container, item);
 }
 
 function canvasToBlob(canvas) {
@@ -471,15 +622,19 @@ function yieldToBrowser() {
 
 async function prepareAllImages() {
   if (activeController) return;
-  const jobs = foundCards.flatMap(({ card, query }) =>
-    cardFaces(card).map(({ face }, faceIndex, faces) => ({
+  const jobs = foundCards.flatMap(({ card, query }) => {
+    const faces = cardFaces(card);
+    const container = faces.length > 1 ? document.createElement("div") : preparedResults;
+    if (container !== preparedResults) container.className = "double-face-row";
+    return faces.map(({ face }, faceIndex) => ({
       card,
       query,
       face,
       faceIndex,
       faceCount: faces.length,
-    })),
-  );
+      container,
+    }));
+  });
   if (jobs.length === 0) {
     setStatus("Search for cards with images before preparing them.", "error");
     return;
@@ -502,7 +657,7 @@ async function prepareAllImages() {
   let failed = 0;
   for (let index = 0; index < jobs.length; index += 1) {
     if (signal.aborted) break;
-    const { card, query, face, faceIndex, faceCount } = jobs[index];
+    const { card, query, face, faceIndex, faceCount, container } = jobs[index];
     preparedStatus.textContent =
       `Preparing ${index + 1} of ${jobs.length}: ${face.name || card.name}`;
     await yieldToBrowser();
@@ -517,13 +672,22 @@ async function prepareAllImages() {
         stampOptions,
       );
       if (signal.aborted) break;
-      appendPreparedImage(card, query, face, faceIndex, faceCount, blob);
+      appendPreparedImage(
+        card,
+        query,
+        face,
+        faceIndex,
+        faceCount,
+        blob,
+        container,
+      );
       completed += 1;
     } catch (error) {
       if (error.name === "AbortError") break;
       appendPreparedError(
         `${card.name || query}${faceCount > 1 ? ` (face ${faceIndex + 1})` : ""}`,
         error,
+        container,
       );
       failed += 1;
     }
@@ -545,7 +709,7 @@ async function prepareAllImages() {
 
 function delay(milliseconds, signal) {
   return new Promise((resolve, reject) => {
-    const cleanup = () => signal.removeEventListener("abort", onAbort);
+    const cleanup = () => signal?.removeEventListener("abort", onAbort);
     const timeoutId = window.setTimeout(() => {
       cleanup();
       resolve();
@@ -555,60 +719,211 @@ function delay(milliseconds, signal) {
       cleanup();
       reject(new DOMException("Search cancelled.", "AbortError"));
     };
-    signal.addEventListener(
-      "abort",
-      onAbort,
-      { once: true },
-    );
-    if (signal.aborted) onAbort();
+    signal?.addEventListener("abort", onAbort, { once: true });
+    if (signal?.aborted) onAbort();
   });
 }
 
 async function searchCards() {
   if (activeController) return;
-  const queries = getQueries();
+  const sanitized = sanitizeSearchText(queryInput.value);
+  if (sanitized.type === "deck-list" && sanitized.queries.length === 0) {
+    setStatus(
+      `No usable deck rows found. Use rows like 1x Card Name (SET) with an optional collector number.${sanitized.skippedLines.length ? ` ${sanitized.skippedLines.length} line(s) were skipped.` : ""}`,
+      "error",
+    );
+    return;
+  }
+
+  const queries = sanitized.queries;
+  if (queryInput.value !== sanitized.normalizedText) {
+    queryInput.value = sanitized.normalizedText;
+    saveSearches();
+  }
   if (queries.length === 0) {
     setStatus("Enter at least one card name or Scryfall search.", "error");
     return;
   }
 
+  const searchNotes = [];
+  if (sanitized.duplicateCopies > 0) {
+    searchNotes.push(`Collapsed ${sanitized.duplicateCopies} duplicate deck copies.`);
+  }
+  if (sanitized.duplicateQueries > 0) {
+    searchNotes.push(`Removed ${sanitized.duplicateQueries} duplicate search lines.`);
+  }
+  if (sanitized.setOnlyCount > 0) {
+    searchNotes.push(
+      `${sanitized.setOnlyCount} name-and-set row(s) have no collector number; verify the selected printing.`,
+    );
+  }
+  if (sanitized.type === "deck-list" && sanitized.skippedLines.length > 0) {
+    searchNotes.push(
+      `Skipped ${sanitized.skippedLines.length} unrecognized deck row(s).`,
+    );
+  }
+  const searchNote = searchNotes.length ? ` ${searchNotes.join(" ")}` : "";
+  const searchKey = JSON.stringify(queries);
+  let cacheWarning = "";
+  const isResuming = cachedSearchKey === searchKey;
+  const completedQueries = isResuming
+    ? new Set(foundCards.map(({ query }) => query))
+    : new Set();
+  const remainingQueries = queries.filter(
+    (query) => !completedQueries.has(query),
+  );
+
+  if (isResuming && remainingQueries.length === 0) {
+    const kind = sanitized.skippedLines?.length
+      ? "error"
+      : sanitized.setOnlyCount
+        ? "info"
+        : "success";
+    const cachedResultsMessage =
+      queries.length === 1
+        ? "This card is already in the search results."
+        : `All ${queries.length} cards are already in the search results.`;
+    setStatus(
+      `${cachedResultsMessage} No new requests sent.${searchNote}`,
+      kind,
+    );
+    return;
+  }
+
   activeController = new AbortController();
   const { signal } = activeController;
-  foundCards = [];
-  clearPreparedResults();
-  results.replaceChildren();
+  if (isResuming) {
+    results.querySelectorAll(".error-result").forEach((item) => item.remove());
+  } else {
+    foundCards = [];
+    clearPreparedResults();
+    results.replaceChildren();
+  }
+  if (!isResuming) {
+    completedQueries.clear();
+  }
   updateQueryCount();
   cancelButton.hidden = false;
 
-  let found = 0;
+  let found = completedQueries.size;
   let failed = 0;
-  setStatus(`Searching 0 of ${queries.length}…`);
+  let stopReason = null;
+  let cacheHits = 0;
+  let lastRequestAt = 0;
+  let lastRequestSpacingMs = 0;
+  const beforeRequest = (minimumSpacingMs) => async (requestSignal) => {
+    if (lastRequestAt) {
+      const requiredSpacingMs = Math.max(
+        minimumSpacingMs,
+        lastRequestSpacingMs,
+      );
+      const remainingDelay =
+        requiredSpacingMs - (Date.now() - lastRequestAt);
+      if (remainingDelay > 0) await delay(remainingDelay, requestSignal);
+    }
+    lastRequestAt = Date.now();
+    lastRequestSpacingMs = minimumSpacingMs;
+  };
+  let batchResults = new Map();
+  let batchErrors = new Map();
+  let batchStopped = false;
+  setStatus(
+    isResuming
+      ? `Resuming search: ${found} of ${queries.length} already found…`
+      : `Searching 0 of ${queries.length}…`,
+  );
 
   try {
+    const batchableQueries = getBatchablePrintingQueries(remainingQueries);
+    if (batchableQueries.length > 0) {
+      setStatus(`Fetching ${batchableQueries.length} exact printings in batches…`);
+      try {
+        const batch = await fetchScryfallCardsBatch(batchableQueries, signal, {
+          onCacheHit: () => {
+            cacheHits += 1;
+          },
+          onCacheError: (error) => {
+            if (!cacheWarning) {
+              cacheWarning =
+                `Persistent card cache unavailable (${error.message}); using Scryfall directly.`;
+            }
+          },
+          beforeFetch: beforeRequest(500),
+        });
+        batchResults = batch.cards;
+        batchErrors = batch.errors;
+
+        const rateLimitedQueries = [];
+        for (const [query, error] of batchErrors) {
+          if (
+            error instanceof ScryfallRateLimitError ||
+            error instanceof ScryfallFetchError
+          ) {
+            appendError(query, error);
+            rateLimitedQueries.push(error);
+            failed += 1;
+          } else if (!cacheWarning) {
+            cacheWarning =
+              `Scryfall's batch lookup failed (${error.message}); retrying those cards individually.`;
+          }
+        }
+        if (rateLimitedQueries.length > 0) {
+          stopReason = rateLimitedQueries[0];
+          batchStopped = true;
+          for (const query of remainingQueries) {
+            if (batchResults.has(query) || batchErrors.has(query)) continue;
+            appendError(query, stopReason);
+            batchErrors.set(query, stopReason);
+            failed += 1;
+          }
+        }
+      } catch (error) {
+        if (error.name !== "AbortError" && !cacheWarning) {
+          cacheWarning =
+            `Scryfall's batch lookup failed (${error.message}); retrying individually.`;
+        }
+      }
+    }
+
     for (let index = 0; index < queries.length; index += 1) {
       if (signal.aborted) break;
       const query = queries[index];
+      if (completedQueries.has(query)) continue;
+      if (batchStopped && !batchResults.has(query)) continue;
       setStatus(`Searching ${index + 1} of ${queries.length}: ${query}`);
 
       try {
-        const card = await findCard(query, signal);
+        const card = batchResults.has(query)
+          ? batchResults.get(query)
+          : await findCard(query, signal, {
+              onCacheHit: () => {
+                cacheHits += 1;
+              },
+              onCacheError: (error) => {
+                if (!cacheWarning) {
+                  cacheWarning =
+                    `Persistent card cache unavailable (${error.message}); using Scryfall directly.`;
+                }
+              },
+              beforeFetch: beforeRequest(RATE_LIMIT_DELAY_MS),
+            });
         foundCards.push({ card, query });
+        completedQueries.add(query);
         results.append(makeCardResult(card, query));
         found += 1;
       } catch (error) {
         if (error.name === "AbortError") break;
         appendError(query, error);
         failed += 1;
-      }
-
-      if (index < queries.length - 1 && !signal.aborted) {
-        try {
-          await delay(RATE_LIMIT_DELAY_MS, signal);
-        } catch (error) {
-          if (error.name !== "AbortError") throw error;
+        if (
+          error instanceof ScryfallRateLimitError ||
+          error instanceof ScryfallFetchError
+        ) {
+          stopReason = error;
           break;
         }
       }
+
     }
   } finally {
     activeController = null;
@@ -616,18 +931,37 @@ async function searchCards() {
     updateQueryCount();
   }
 
-  if (signal.aborted) {
-    setStatus(`Search cancelled. ${found} found, ${failed} failed.`);
+  cachedSearchKey = foundCards.length > 0 ? searchKey : null;
+  const finalSearchNote =
+    searchNote +
+    (cacheHits ? ` Used ${cacheHits} cached card result(s).` : "") +
+    (cacheWarning ? ` ${cacheWarning}` : "");
+  if (stopReason instanceof ScryfallFetchError) {
+    setStatus(
+      `Scryfall's response was blocked by a network/CORS error. ${found} found, ${failed} failed. Click Search to resume the remaining cards.${finalSearchNote}`,
+      "error",
+    );
+  } else if (stopReason) {
+    setStatus(
+      `Scryfall continued rate limiting this search. ${found} found, ${failed} failed. Click Search to resume the remaining cards.${finalSearchNote}`,
+      "error",
+    );
+  } else if (signal.aborted) {
+    setStatus(`Search cancelled. ${found} found, ${failed} failed.${finalSearchNote}`);
   } else if (failed > 0) {
-    setStatus(`Finished: ${found} found, ${failed} failed.`, "error");
+    setStatus(`Finished: ${found} found, ${failed} failed.${finalSearchNote}`, "error");
   } else {
-    setStatus(`Finished: ${found} ${found === 1 ? "card" : "cards"} found.`, "success");
+    setStatus(
+      `Finished: ${found} ${found === 1 ? "card" : "cards"} found.${finalSearchNote}`,
+      sanitized.skippedLines?.length ? "error" : sanitized.setOnlyCount ? "info" : "success",
+    );
   }
   if (found === 0 && failed === 0) appendEmptyState();
 }
 
 function invalidateSearchResults() {
   foundCards = [];
+  cachedSearchKey = null;
   results.replaceChildren();
   appendEmptyState();
   clearPreparedResults();
@@ -669,12 +1003,45 @@ importInput.addEventListener("change", async () => {
   const [file] = importInput.files || [];
   if (!file) return;
   try {
-    queryInput.value = await file.text();
+    const imported = parseDeckText(await file.text());
+    if (imported.type === "deck-list") {
+      if (imported.cards.length === 0) {
+        throw new Error(
+          "No cards with set codes found. Export rows like 1x Card Name (SET); include collector numbers when available to identify exact printings.",
+        );
+      }
+      queryInput.value = imported.cards.map(({ query }) => query).join("\n");
+      saveSearches();
+      invalidateSearchResults();
+      const duplicateMessage = imported.duplicateCopies
+        ? ` Collapsed ${imported.duplicateCopies} duplicate ${imported.duplicateCopies === 1 ? "copy" : "copies"}.`
+        : "";
+      const setOnlyCount = imported.cards.filter(
+        ({ hasCollectorNumber }) => !hasCollectorNumber,
+      ).length;
+      const setOnlyMessage = setOnlyCount
+        ? ` ${setOnlyCount} row(s) had no collector number; verify the selected printing in the results.`
+        : "";
+      const skippedMessage = imported.skippedLines.length
+        ? ` Skipped ${imported.skippedLines.length} line(s) without a set code.`
+        : "";
+      setStatus(
+        `Imported ${imported.cards.length} unique ${imported.cards.length === 1 ? "card" : "cards"} from ${file.name}.${duplicateMessage}${setOnlyMessage}${skippedMessage}`,
+        imported.skippedLines.length
+          ? "error"
+          : setOnlyCount
+            ? "info"
+            : "success",
+      );
+      return;
+    }
+
+    queryInput.value = imported.text;
     saveSearches();
     invalidateSearchResults();
     setStatus(`Imported ${file.name}.`, "success");
   } catch (error) {
-    setStatus(`Could not read the selected file: ${error.message}`, "error");
+    setStatus(`Could not import ${file.name}: ${error.message}`, "error");
   } finally {
     importInput.value = "";
   }

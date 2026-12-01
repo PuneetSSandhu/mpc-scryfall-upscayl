@@ -27,7 +27,8 @@ body {
 }
 
 button,
-textarea {
+textarea,
+select {
   font: inherit;
 }
 
@@ -37,6 +38,7 @@ a {
 
 a:focus-visible,
 button:focus-visible,
+select:focus-visible,
 textarea:focus-visible,
 input:focus-visible + .file-button {
   outline: 3px solid #f5d89f;
@@ -417,6 +419,32 @@ code {
   background: var(--surface);
 }
 
+.card-result--double-face {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.card-result--double-face .card-result-header,
+.card-result--double-face .printing-control,
+.card-result--double-face .card-result-footer {
+  grid-column: 1 / -1;
+}
+
+.card-result--double-face .face-panel {
+  width: min(100%, 280px);
+  justify-self: center;
+}
+
+.double-face-row {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  width: min(100%, 436px);
+  justify-self: center;
+  gap: 16px;
+}
+
 .card-result[data-selected="true"] {
   border-color: var(--gold-dark);
   box-shadow: 0 0 0 1px var(--gold-dark);
@@ -440,6 +468,36 @@ code {
   color: var(--muted);
   font-size: 0.76rem;
   line-height: 1.4;
+}
+
+.printing-control {
+  display: grid;
+  gap: 5px;
+  padding: 0 14px 12px;
+}
+
+.printing-label,
+.printing-status {
+  color: var(--muted);
+  font-size: 0.72rem;
+  line-height: 1.4;
+}
+
+.printing-select {
+  width: 100%;
+  min-width: 0;
+  min-height: 36px;
+  padding: 5px 6px;
+  border: 1px solid #465160;
+  border-radius: 7px;
+  background: #131821;
+  color: #edf1f7;
+  font-size: 0.64rem;
+  line-height: 1.3;
+}
+
+.printing-select option {
+  font-size: 0.64rem;
 }
 
 .face-panel {
@@ -499,6 +557,7 @@ code {
 }
 
 .error-result {
+  order: -1;
   grid-column: 1 / -1;
   padding: 14px 16px;
   border: 1px solid #7d4146;
@@ -590,9 +649,22 @@ code {
     gap: 10px;
   }
 
+  .double-face-row {
+    gap: 10px;
+  }
+
   .card-result-header {
     min-height: 75px;
     padding: 11px 10px 8px;
+  }
+
+  .printing-control {
+    padding: 0 10px 9px;
+  }
+
+  .printing-select,
+  .printing-select option {
+    font-size: 0.6rem;
   }
 
   .face-panel {
