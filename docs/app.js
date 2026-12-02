@@ -2,6 +2,10 @@
 
 import { extendAndUpscale } from "./image-processing.js?v=37";
 import {
+  preparedFaceGroupKey,
+  preparedImageKey,
+} from "./prepared-image-key.mjs?v=1";
+import {
   makePrintingQuery,
   parseDeckText,
   sanitizeSearchText,
@@ -50,6 +54,7 @@ let nextScryfallRequestAt = 0;
 const outputUrls = new Set();
 const outputBlobs = new Map();
 const selectedOutputs = new Map();
+const preparedImageKeys = new Set();
 
 function updateSelectionControls() {
   const count = selectedOutputs.size;
@@ -253,7 +258,7 @@ function applyPrintingSelection(card, query, article, select) {
   foundCards[resultIndex] = { card, query: newQuery };
   saveSearches();
   cachedSearchKey = JSON.stringify(getQueries());
-  clearPreparedResults();
+  removePreparedPrinting(article.dataset.cardId);
   article.replaceWith(makeCardResult(card, newQuery));
   setStatus(
     `Changed ${card.name} to ${formatPrinting(card)}. The search list was updated.`,
@@ -456,10 +461,44 @@ function clearPreparedResults() {
   outputUrls.clear();
   outputBlobs.clear();
   selectedOutputs.clear();
+  preparedImageKeys.clear();
   preparedResults.replaceChildren();
   preparedSection.hidden = true;
   preparedStatus.textContent = "";
   updateSelectionControls();
+}
+
+function removePreparedPrinting(cardId) {
+  const articles = [...preparedResults.querySelectorAll(".card-result")].filter(
+    (article) => article.dataset.preparedCardId === cardId,
+  );
+  let removed = 0;
+
+  for (const article of articles) {
+    const download = article.querySelector("a[download]");
+    if (download) {
+      const url = download.href;
+      URL.revokeObjectURL(url);
+      outputUrls.delete(url);
+      outputBlobs.delete(url);
+      selectedOutputs.delete(url);
+    }
+    preparedImageKeys.delete(article.dataset.preparedImageKey);
+    article.remove();
+    removed += 1;
+  }
+
+  for (const group of preparedResults.querySelectorAll(".double-face-card")) {
+    if (group.querySelector(".card-result")) continue;
+    group.remove();
+  }
+  if (removed > 0) {
+    preparedSection.hidden = preparedResults.childElementCount === 0;
+    preparedStatus.textContent =
+      `Removed ${removed} prepared ${removed === 1 ? "image" : "images"} for the previous printing.`;
+    updateSelectionControls();
+  }
+  return removed;
 }
 
 function safeFileName(value) {
@@ -486,6 +525,7 @@ function appendPreparedImage(
   faceCount,
   blob,
   container = preparedResults,
+  preparedKey,
 ) {
   const url = URL.createObjectURL(blob);
   outputUrls.add(url);
@@ -495,6 +535,9 @@ function appendPreparedImage(
 
   const article = document.createElement("article");
   article.className = "card-result";
+  article.dataset.preparedCardId = card.id;
+  article.dataset.preparedImageKey = preparedKey;
+  preparedImageKeys.add(preparedKey);
   if (faceCount > 1) article.classList.add("card-result--double-face");
   const header = document.createElement("header");
   header.className = "card-result-header";
@@ -602,9 +645,10 @@ function appendPreparedItem(container, item) {
   container.append(item);
 }
 
-function makePreparedFaceGroup(card, faceCount) {
+function makePreparedFaceGroup(card, faceCount, groupKey) {
   const group = document.createElement("div");
   group.className = "double-face-card";
+  group.dataset.preparedGroupKey = groupKey;
   group.setAttribute("role", "group");
   group.setAttribute("aria-label", `Prepared faces of ${card.name || "card"}`);
 
@@ -625,6 +669,17 @@ function makePreparedFaceGroup(card, faceCount) {
   group.append(flipButton);
 
   return { faceContainers, flipButton };
+}
+
+function findPreparedFaceGroup(groupKey) {
+  const group = [...preparedResults.children].find(
+    (item) => item.dataset.preparedGroupKey === groupKey,
+  );
+  if (!group) return null;
+  return {
+    faceContainers: [...group.querySelectorAll(":scope > .double-face-face")],
+    flipButton: group.querySelector(":scope > .face-flip-button"),
+  };
 }
 
 function expandDoubleFaceDownloads(downloads) {
@@ -828,32 +883,52 @@ function yieldToBrowser() {
 
 async function prepareAllImages() {
   if (activeController) return;
-  const faceGroups = [];
-  const jobs = foundCards.flatMap(({ card, query }) => {
-    const faces = cardFaces(card);
-    const faceGroup = faces.length > 1 ? makePreparedFaceGroup(card, faces.length) : null;
-    if (faceGroup) faceGroups.push(faceGroup);
-    return faces.map(({ face }, faceIndex) => ({
-      card,
-      query,
-      face,
-      faceIndex,
-      faceCount: faces.length,
-      container: faceGroup?.faceContainers[faceIndex] || preparedResults,
-    }));
-  });
-  if (jobs.length === 0) {
-    setStatus("Search for cards with images before preparing them.", "error");
-    return;
-  }
-
-  clearPreparedResults();
-  preparedSection.hidden = false;
   const stampOptions = {
     enabled: stampRemovalToggle.checked,
     oval: ovalStampToggle.checked,
     triangle: triangleStampToggle.checked,
   };
+  const faceGroups = new Map();
+  let retained = 0;
+  const jobs = foundCards.flatMap(({ card, query }) => {
+    const faces = cardFaces(card);
+    const groupKey = faces.length > 1
+      ? preparedFaceGroupKey(card, stampOptions)
+      : null;
+    const faceGroup = groupKey
+      ? findPreparedFaceGroup(groupKey) ||
+        makePreparedFaceGroup(card, faces.length, groupKey)
+      : null;
+    if (faceGroup) faceGroups.set(groupKey, faceGroup);
+    return faces.flatMap(({ face }, faceIndex) => {
+      const preparedKey = preparedImageKey(card, face, faceIndex, stampOptions);
+      if (preparedImageKeys.has(preparedKey)) {
+        retained += 1;
+        return [];
+      }
+      return [{
+        card,
+        query,
+        face,
+        faceIndex,
+        faceCount: faces.length,
+        preparedKey,
+        container: faceGroup?.faceContainers[faceIndex] || preparedResults,
+      }];
+    });
+  });
+  if (jobs.length === 0) {
+    if (retained > 0) {
+      preparedStatus.textContent =
+        `All ${retained} ${retained === 1 ? "image is" : "images are"} already prepared.`;
+      preparedSection.hidden = false;
+      return;
+    }
+    setStatus("Search for cards with images before preparing them.", "error");
+    return;
+  }
+
+  preparedSection.hidden = false;
   activeController = new AbortController();
   const { signal } = activeController;
   cancelButton.hidden = false;
@@ -864,7 +939,15 @@ async function prepareAllImages() {
   let failed = 0;
   for (let index = 0; index < jobs.length; index += 1) {
     if (signal.aborted) break;
-    const { card, query, face, faceIndex, faceCount, container } = jobs[index];
+    const {
+      card,
+      query,
+      face,
+      faceIndex,
+      faceCount,
+      preparedKey,
+      container,
+    } = jobs[index];
     preparedStatus.textContent =
       `Preparing ${index + 1} of ${jobs.length}: ${face.name || card.name}`;
     await yieldToBrowser();
@@ -887,6 +970,7 @@ async function prepareAllImages() {
         faceCount,
         blob,
         container,
+        preparedKey,
       );
       completed += 1;
     } catch (error) {
@@ -900,7 +984,7 @@ async function prepareAllImages() {
     }
   }
 
-  for (const { faceContainers, flipButton } of faceGroups) {
+  for (const { faceContainers, flipButton } of faceGroups.values()) {
     flipButton.disabled = !faceContainers.every(
       (faceContainer) => faceContainer.childElementCount > 0,
     );
@@ -915,8 +999,10 @@ async function prepareAllImages() {
   } else if (failed > 0) {
     preparedStatus.textContent = `Finished: ${completed} prepared, ${failed} failed.`;
   } else {
+    const retainedMessage = retained > 0 ? ` ${retained} already prepared.` : "";
     preparedStatus.textContent =
-      `Finished: ${completed} ${completed === 1 ? "image" : "images"} prepared.`;
+      `Finished: ${completed} ${completed === 1 ? "image" : "images"} prepared.` +
+      retainedMessage;
   }
 }
 
@@ -1009,7 +1095,6 @@ async function searchCards() {
     results.querySelectorAll(".error-result").forEach((item) => item.remove());
   } else {
     foundCards = [];
-    clearPreparedResults();
     results.replaceChildren();
   }
   if (!isResuming) {
@@ -1173,8 +1258,7 @@ function invalidateSearchResults() {
   cachedSearchKey = null;
   results.replaceChildren();
   appendEmptyState();
-  clearPreparedResults();
-  setStatus("Search list changed. Search again to refresh the results.");
+  setStatus("Search list changed. Search again to refresh the results. Existing prepared images were kept.");
 }
 
 function exportSearches() {

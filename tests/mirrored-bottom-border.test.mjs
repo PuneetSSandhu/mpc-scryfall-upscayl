@@ -27,12 +27,12 @@ test("tapers both black side rectangles without changing the card or upper margi
   const black = [0, 0, 0, 255];
   const mirrored = [100, 100, 100, 100];
   const top = pad + cardHeight - Math.round(cardHeight * 0.24);
-  const triangleHeight = pad * 2;
+  const triangleHeight = pad * 4;
   for (const [outer, inner, step] of [[0, pad - 1, 1], [canvas.width - 1, canvas.width - pad, -1]]) {
     assert.deepEqual(pixel(outer, top - triangleHeight), mirrored);
     assert.deepEqual(pixel(outer, top - triangleHeight + 1), black);
     assert.deepEqual(pixel(outer + step, top - triangleHeight + 1), mirrored);
-    assert.deepEqual(pixel(outer + step, top - triangleHeight + 4), black);
+    assert.deepEqual(pixel(outer + step, top - triangleHeight + 6), black);
     assert.deepEqual(pixel(inner, top - 1), mirrored);
     assert.deepEqual(pixel(inner, top), black);
     assert.deepEqual(pixel(inner, top + 1), black);
