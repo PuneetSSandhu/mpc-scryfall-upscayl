@@ -452,30 +452,40 @@ code {
   background: var(--surface);
 }
 
-.card-result--double-face {
-  grid-column: 1 / -1;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+.double-face-card {
+  position: relative;
+  min-width: 0;
 }
 
-.card-result--double-face .card-result-header,
-.card-result--double-face .printing-control,
-.card-result--double-face .card-result-footer {
-  grid-column: 1 / -1;
+.double-face-face[hidden] {
+  display: none;
 }
 
-.card-result--double-face .face-panel {
-  width: min(100%, 280px);
-  justify-self: center;
+.card-result-header {
+  position: relative;
 }
 
-.double-face-row {
-  grid-column: 1 / -1;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  width: min(100%, 436px);
-  justify-self: center;
-  gap: 16px;
+.face-flip-button {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  width: 34px;
+  min-height: 34px;
+  padding: 0;
+  font-size: 1.1rem;
+  line-height: 1;
+}
+
+.double-face-card > .face-flip-button {
+  z-index: 2;
+}
+
+.face-flip-button.is-flipped {
+  border-color: var(--gold-dark);
+}
+
+.card-result--double-face .card-result-header h3 {
+  padding-right: 40px;
 }
 
 .card-result[data-selected="true"] {
@@ -688,10 +698,6 @@ code {
 
   .results-grid {
     grid-template-columns: repeat(auto-fill, minmax(155px, 1fr));
-    gap: 10px;
-  }
-
-  .double-face-row {
     gap: 10px;
   }
 

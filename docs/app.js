@@ -16,6 +16,7 @@ import {
 
 const STORAGE_KEY = "mpc-scryfall-library-searches-v1";
 const RATE_LIMIT_DELAY_MS = 750;
+const DOWNLOAD_INTERVAL_MS = 600;
 
 const queryInput = document.querySelector("#card-queries");
 const queryCount = document.querySelector("#query-count");
@@ -41,6 +42,7 @@ const downloadSelectedButton = document.querySelector("#download-selected-button
 
 let activeController = null;
 let foundCards = [];
+let downloadsInProgress = false;
 let cachedSearchKey = null;
 let nextScryfallRequestAt = 0;
 const outputUrls = new Set();
@@ -53,8 +55,9 @@ function updateSelectionControls() {
   const allSelected = total > 0 && count === total;
   selectAllButton.textContent = allSelected ? "Deselect all" : "Select all";
   selectAllButton.disabled = total === 0 || activeController !== null;
-  downloadAllButton.disabled = total === 0 || activeController !== null;
-  downloadSelectedButton.disabled = count === 0;
+  downloadAllButton.disabled =
+    total === 0 || activeController !== null || downloadsInProgress;
+  downloadSelectedButton.disabled = count === 0 || downloadsInProgress;
 }
 
 function toggleSelectAllOutputs() {
@@ -156,12 +159,16 @@ function findCard(query, signal, options = {}) {
   return fetchScryfallCard(query, signal, options);
 }
 
+function faceSideName(faceIndex) {
+  return faceIndex === 0 ? "Front" : faceIndex === 1 ? "Back" : `Face ${faceIndex + 1}`;
+}
+
 function cardFaces(card) {
   if (Array.isArray(card.card_faces) && card.layout !== "split") {
     return card.card_faces
       .map((face, index) => ({
         face,
-        label: card.card_faces.length > 1 ? `Face ${index + 1}` : "",
+        label: card.card_faces.length > 1 ? faceSideName(index) : "",
       }))
       .filter(({ face }) => face.image_uris?.png || face.image_uris?.large);
   }
@@ -317,6 +324,32 @@ function makePrintingSelector(card, query, article) {
   return control;
 }
 
+function updateFaceFlipButton(button, card, faceCount, activeFaceIndex) {
+  const nextFaceIndex = (activeFaceIndex + 1) % faceCount;
+  button.setAttribute(
+    "aria-label",
+    `Show ${faceSideName(nextFaceIndex).toLowerCase()} of ${card.name || "card"}`,
+  );
+  button.title = `Show ${faceSideName(nextFaceIndex).toLowerCase()}`;
+  button.setAttribute("aria-pressed", String(activeFaceIndex !== 0));
+  button.classList.toggle("is-flipped", activeFaceIndex !== 0);
+}
+
+function makeFaceFlipButton(card, faceCount, onFlip) {
+  let activeFaceIndex = 0;
+  const button = document.createElement("button");
+  button.className = "button button-secondary face-flip-button";
+  button.type = "button";
+  button.textContent = "↻";
+  button.addEventListener("click", () => {
+    activeFaceIndex = (activeFaceIndex + 1) % faceCount;
+    onFlip(activeFaceIndex);
+    updateFaceFlipButton(button, card, faceCount, activeFaceIndex);
+  });
+  updateFaceFlipButton(button, card, faceCount, 0);
+  return button;
+}
+
 function makeCardResult(card, query) {
   const article = document.createElement("article");
   article.className = "card-result";
@@ -340,9 +373,12 @@ function makeCardResult(card, query) {
     appendText(article, "p", "face-label", "Scryfall did not provide an image for this card.");
   }
 
-  for (const { face, label } of faces) {
+  const facePanels = [];
+  for (const [faceIndex, { face, label }] of faces.entries()) {
     const facePanel = document.createElement("div");
     facePanel.className = "face-panel";
+    facePanel.hidden = faceIndex !== 0;
+    facePanels.push(facePanel);
     if (label) appendText(facePanel, "p", "face-label", label);
 
     const imageUrl = face.image_uris.png || face.image_uris.large;
@@ -368,6 +404,16 @@ function makeCardResult(card, query) {
     imageLink.append(image);
     facePanel.append(imageLink);
     article.append(facePanel);
+  }
+
+  if (facePanels.length > 1) {
+    header.append(
+      makeFaceFlipButton(card, facePanels.length, (activeIndex) => {
+        facePanels.forEach((panel, index) => {
+          panel.hidden = index !== activeIndex;
+        });
+      }),
+    );
   }
 
   const footer = document.createElement("footer");
@@ -420,7 +466,7 @@ function safeFileName(value) {
 
 function makeOutputName(card, faceIndex, faceCount) {
   const cardName = (card.name || "card").replaceAll("//", "&");
-  const facePart = faceCount > 1 ? `#face${faceIndex + 1}` : "";
+  const facePart = faceCount > 1 ? `#${faceSideName(faceIndex).toLowerCase().replace(" ", "")}` : "";
   return safeFileName(
     `${cardName}#${(card.set || "unknown").toUpperCase()}#${card.collector_number || "card"}` +
       `${facePart}#cornerart-edge-v7.png`,
@@ -443,9 +489,10 @@ function appendPreparedImage(
 
   const article = document.createElement("article");
   article.className = "card-result";
+  if (faceCount > 1) article.classList.add("card-result--double-face");
   const header = document.createElement("header");
   header.className = "card-result-header";
-  const faceTitle = faceCount > 1 ? ` — Face ${faceIndex + 1}` : "";
+  const faceTitle = faceCount > 1 ? ` — ${faceSideName(faceIndex)}` : "";
   appendText(header, "h3", "", `${card.name || query}${faceTitle}`);
   appendText(
     header,
@@ -498,20 +545,29 @@ function appendPreparedImage(
   selectButton.textContent = "Select";
   selectButton.setAttribute("aria-label", `Select ${imageName} for download`);
   selectButton.setAttribute("aria-pressed", "false");
-  selectButton.addEventListener("click", () => {
-    if (selectedOutputs.has(url)) {
-      selectedOutputs.delete(url);
-      selectButton.textContent = "Select";
-      selectButton.setAttribute("aria-label", `Select ${imageName} for download`);
-      selectButton.setAttribute("aria-pressed", "false");
-      article.removeAttribute("data-selected");
-    } else {
+  const applySelection = (selected) => {
+    if (selected) {
       selectedOutputs.set(url, fileName);
-      selectButton.textContent = "Selected";
-      selectButton.setAttribute("aria-label", `Remove ${imageName} from selection`);
-      selectButton.setAttribute("aria-pressed", "true");
-      article.dataset.selected = "true";
+    } else {
+      selectedOutputs.delete(url);
     }
+    selectButton.textContent = selected ? "Selected" : "Select";
+    selectButton.setAttribute(
+      "aria-label",
+      selected ? `Remove ${imageName} from selection` : `Select ${imageName} for download`,
+    );
+    selectButton.setAttribute("aria-pressed", String(selected));
+    if (selected) article.dataset.selected = "true";
+    else article.removeAttribute("data-selected");
+  };
+  selectButton.applySelection = applySelection;
+  selectButton.addEventListener("click", () => {
+    const selected = !selectedOutputs.has(url);
+    const group = selectButton.closest(".double-face-card");
+    const buttons = group
+      ? group.querySelectorAll(".selection-button")
+      : [selectButton];
+    for (const button of buttons) button.applySelection(selected);
     updateSelectionControls();
   });
   footer.append(selectButton);
@@ -519,6 +575,15 @@ function appendPreparedImage(
   download.href = url;
   download.download = fileName;
   download.textContent = "Download PNG";
+  if (faceCount > 1) {
+    download.addEventListener("click", (event) => {
+      event.preventDefault();
+      requestDownloads(
+        expandDoubleFaceDownloads([[download.href, download.download]]),
+        `both faces of ${card.name || query}`,
+      );
+    });
+  }
   footer.append(download);
   article.append(footer);
   appendPreparedItem(container, article);
@@ -526,42 +591,95 @@ function appendPreparedImage(
 }
 
 function appendPreparedItem(container, item) {
-  if (container !== preparedResults && !container.isConnected) {
-    preparedResults.append(container);
+  if (container !== preparedResults) {
+    const group = container.parentElement;
+    if (group && !group.isConnected) preparedResults.append(group);
   }
   container.append(item);
+}
+
+function makePreparedFaceGroup(card, faceCount) {
+  const group = document.createElement("div");
+  group.className = "double-face-card";
+  group.setAttribute("role", "group");
+  group.setAttribute("aria-label", `Prepared faces of ${card.name || "card"}`);
+
+  const faceContainers = Array.from({ length: faceCount }, (_, index) => {
+    const faceContainer = document.createElement("div");
+    faceContainer.className = "double-face-face";
+    faceContainer.hidden = index !== 0;
+    group.append(faceContainer);
+    return faceContainer;
+  });
+
+  const flipButton = makeFaceFlipButton(card, faceCount, (activeIndex) => {
+    faceContainers.forEach((faceContainer, index) => {
+      faceContainer.hidden = index !== activeIndex;
+    });
+  });
+  flipButton.disabled = true;
+  group.append(flipButton);
+
+  return { faceContainers, flipButton };
+}
+
+function expandDoubleFaceDownloads(downloads) {
+  const expanded = new Map(downloads);
+  const links = [...preparedResults.querySelectorAll(".card-result a[download]")];
+  for (const [url] of downloads) {
+    const group = links.find((link) => link.href === url)?.closest(".double-face-card");
+    if (!group) continue;
+    for (const link of group.querySelectorAll(".card-result a[download]")) {
+      expanded.set(link.href, link.download);
+    }
+  }
+  return [...expanded.entries()];
 }
 
 function downloadSelectedImages() {
   const selected = [...selectedOutputs.entries()];
   if (selected.length === 0) return;
 
-  requestDownloads(selected, `selected ${selected.length} ${selected.length === 1 ? "item" : "items"}`);
+  requestDownloads(expandDoubleFaceDownloads(selected), `selected ${selected.length} ${selected.length === 1 ? "item" : "items"}`);
 }
 
 function downloadAllImages() {
-  const all = [...preparedResults.querySelectorAll(".card-result a[download]")].map(
-    (link) => [link.href, link.download],
+  const all = expandDoubleFaceDownloads(
+    [...preparedResults.querySelectorAll(".card-result a[download]")].map(
+      (link) => [link.href, link.download],
+    ),
   );
   if (all.length === 0) return;
 
   requestDownloads(all, `all ${all.length} prepared ${all.length === 1 ? "image" : "images"}`);
 }
 
-function requestDownloads(downloads, description) {
-  for (const [url, fileName] of downloads) {
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = fileName;
-    link.hidden = true;
-    document.body.append(link);
-    link.click();
-    link.remove();
-  }
+async function requestDownloads(downloads, description) {
+  if (downloadsInProgress) return;
+  downloadsInProgress = true;
+  downloadAllButton.disabled = true;
+  downloadSelectedButton.disabled = true;
 
-  preparedStatus.textContent =
-    `Requested downloads for ${description}. ` +
-    "Allow multiple downloads if your browser prompts.";
+  try {
+    for (const [index, [url, fileName]] of downloads.entries()) {
+      preparedStatus.textContent =
+        `Downloading ${index + 1} of ${downloads.length} (${description})…`;
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = fileName;
+      link.hidden = true;
+      document.body.append(link);
+      link.click();
+      link.remove();
+      if (index < downloads.length - 1) await delay(DOWNLOAD_INTERVAL_MS);
+    }
+    preparedStatus.textContent =
+      `Requested ${downloads.length} ${downloads.length === 1 ? "download" : "downloads"} ` +
+      `for ${description}. Allow multiple downloads if your browser prompts.`;
+  } finally {
+    downloadsInProgress = false;
+    updateSelectionControls();
+  }
 }
 
 function appendPreparedError(label, error, container = preparedResults) {
@@ -638,17 +756,18 @@ function yieldToBrowser() {
 
 async function prepareAllImages() {
   if (activeController) return;
+  const faceGroups = [];
   const jobs = foundCards.flatMap(({ card, query }) => {
     const faces = cardFaces(card);
-    const container = faces.length > 1 ? document.createElement("div") : preparedResults;
-    if (container !== preparedResults) container.className = "double-face-row";
+    const faceGroup = faces.length > 1 ? makePreparedFaceGroup(card, faces.length) : null;
+    if (faceGroup) faceGroups.push(faceGroup);
     return faces.map(({ face }, faceIndex) => ({
       card,
       query,
       face,
       faceIndex,
       faceCount: faces.length,
-      container,
+      container: faceGroup?.faceContainers[faceIndex] || preparedResults,
     }));
   });
   if (jobs.length === 0) {
@@ -701,12 +820,18 @@ async function prepareAllImages() {
     } catch (error) {
       if (error.name === "AbortError") break;
       appendPreparedError(
-        `${card.name || query}${faceCount > 1 ? ` (face ${faceIndex + 1})` : ""}`,
+        `${card.name || query}${faceCount > 1 ? ` (${faceSideName(faceIndex).toLowerCase()})` : ""}`,
         error,
         container,
       );
       failed += 1;
     }
+  }
+
+  for (const { faceContainers, flipButton } of faceGroups) {
+    flipButton.disabled = !faceContainers.every(
+      (faceContainer) => faceContainer.childElementCount > 0,
+    );
   }
 
   activeController = null;
