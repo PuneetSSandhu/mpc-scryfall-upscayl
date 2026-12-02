@@ -1,6 +1,6 @@
 "use strict";
 
-import { extendAndUpscale } from "./image-processing.js?v=8";
+import { extendAndUpscale } from "./image-processing.js?v=37";
 import {
   makePrintingQuery,
   parseDeckText,
@@ -784,7 +784,7 @@ function processImageInBrowser(imageUrl, card, signal, stampOptions) {
   }
 
   return new Promise((resolve, reject) => {
-    const worker = new Worker(new URL("./image-worker.js?v=8", import.meta.url), {
+    const worker = new Worker(new URL("./image-worker.js?v=37", import.meta.url), {
       type: "module",
     });
     let settled = false;

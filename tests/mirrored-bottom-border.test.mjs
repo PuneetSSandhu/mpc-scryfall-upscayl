@@ -1,0 +1,50 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { extendMirroredBottomBorder } from "../docs/mirrored-bottom-border.mjs";
+
+function fixture() {
+  const pad = 4;
+  const cardHeight = 20;
+  const canvas = { width: 18, height: cardHeight + 2 * pad };
+  const original = new Uint8ClampedArray(canvas.width * canvas.height * 4).fill(100);
+  let output;
+  const context = {
+    getImageData: () => ({ data: original }),
+    createImageData: () => ({ data: new Uint8ClampedArray(original.length) }),
+    putImageData: (image) => { output = image.data; },
+  };
+  const pixel = (x, y) => [...output.slice(
+    (y * canvas.width + x) * 4, (y * canvas.width + x) * 4 + 4,
+  )];
+  return { pad, cardHeight, canvas, original, context, pixel, output: () => output };
+}
+
+test("tapers both black side rectangles without changing the card or upper margins", () => {
+  const { pad, cardHeight, canvas, context, pixel } = fixture();
+  extendMirroredBottomBorder(context, canvas, pad, { height: cardHeight }, [1]);
+
+  const black = [0, 0, 0, 255];
+  const mirrored = [100, 100, 100, 100];
+  const top = pad + cardHeight - Math.round(cardHeight * 0.24);
+  const triangleHeight = pad * 2;
+  for (const [outer, inner, step] of [[0, pad - 1, 1], [canvas.width - 1, canvas.width - pad, -1]]) {
+    assert.deepEqual(pixel(outer, top - triangleHeight), mirrored);
+    assert.deepEqual(pixel(outer, top - triangleHeight + 1), black);
+    assert.deepEqual(pixel(outer + step, top - triangleHeight + 1), mirrored);
+    assert.deepEqual(pixel(outer + step, top - triangleHeight + 4), black);
+    assert.deepEqual(pixel(inner, top - 1), mirrored);
+    assert.deepEqual(pixel(inner, top), black);
+    assert.deepEqual(pixel(inner, top + 1), black);
+  }
+  assert.deepEqual(pixel(pad, top), mirrored);
+  assert.deepEqual(pixel(canvas.width - pad - 1, top), mirrored);
+  assert.deepEqual(pixel(Math.floor(canvas.width / 2), pad + cardHeight), black);
+  assert.deepEqual(pixel(0, 0), mirrored);
+});
+
+test("does not alter mirrored bleed when no bottom border is detected", () => {
+  const { pad, cardHeight, canvas, context, output } = fixture();
+  extendMirroredBottomBorder(context, canvas, pad, { height: cardHeight }, null);
+  assert.equal(output(), undefined);
+});
