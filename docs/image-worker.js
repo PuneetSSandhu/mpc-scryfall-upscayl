@@ -1,15 +1,19 @@
-import { extendAndUpscale } from "./image-processing.js?v=37";
+import { extendAndUpscale } from "./image-processing.js?v=52";
 
 self.addEventListener("message", async (event) => {
   try {
-    const { imageUrl, card, stampOptions } = event.data;
+    const { imageUrl, card, stampOptions, curveMode, stampMode } = event.data;
     const canvas = await extendAndUpscale(imageUrl, card, {
       stampOptions,
+      curveMode,
+      stampMode,
     });
     const blob = await canvas.convertToBlob({ type: "image/png" });
     self.postMessage({
       ok: true,
       blob,
+      curveEnabled: canvas.curveEnabled,
+      stampRemoved: canvas.stampRemoved,
     });
   } catch (error) {
     self.postMessage({

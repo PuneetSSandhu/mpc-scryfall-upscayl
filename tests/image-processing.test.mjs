@@ -1,0 +1,56 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import {
+  securityStampKind,
+  supportsSecurityStampRemoval,
+} from "../docs/security-stamp.mjs";
+
+test("recognizes supported normal and Universes Beyond security stamps", () => {
+  assert.equal(supportsSecurityStampRemoval({
+    rarity: "rare",
+    security_stamp: "oval",
+    frame: "2015",
+    full_art: false,
+  }), true);
+  assert.equal(supportsSecurityStampRemoval({
+    rarity: "common",
+    security_stamp: "triangle",
+    frame: "2015",
+    full_art: false,
+    promo_types: ["universesbeyond"],
+  }), true);
+});
+
+test("rejects unsupported stamp and frame combinations", () => {
+  assert.equal(supportsSecurityStampRemoval({
+    rarity: "common",
+    frame: "2015",
+    full_art: false,
+  }), false);
+  assert.equal(supportsSecurityStampRemoval({
+    rarity: "mythic",
+    security_stamp: "oval",
+    frame: "2003",
+    full_art: true,
+  }), false);
+  assert.equal(supportsSecurityStampRemoval({
+    rarity: "rare",
+    security_stamp: "oval",
+    frame: "2015",
+    full_art: false,
+    card_faces: [{ loyalty: "4" }],
+  }), false);
+});
+
+test("infers stamp shape for rare, mythic, and Secret Lair cards", () => {
+  const rare = { rarity: "rare", frame: "2015" };
+  const mythic = { rarity: "mythic", frame: "2015" };
+  const secretLair = { rarity: "common", set: "sld", frame: "2015" };
+  assert.equal(securityStampKind(rare), "oval");
+  assert.equal(securityStampKind(mythic), "oval");
+  assert.equal(securityStampKind(secretLair), "triangle");
+  assert.equal(supportsSecurityStampRemoval(rare), true);
+  assert.equal(supportsSecurityStampRemoval(mythic), true);
+  assert.equal(supportsSecurityStampRemoval(secretLair), true);
+});

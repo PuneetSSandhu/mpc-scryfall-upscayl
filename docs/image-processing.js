@@ -1,5 +1,10 @@
 import { extendCardCorners } from "./corner-extension.mjs?v=4";
-import { extendMirroredBottomBorder } from "./mirrored-bottom-border.mjs?v=5";
+import { extendMirroredBottomBorder } from "./mirrored-bottom-border.mjs?v=6";
+import { detectBottomCurve } from "./bottom-curve-detector.mjs?v=5";
+import {
+  securityStampKind,
+  supportsSecurityStampRemoval,
+} from "./security-stamp.mjs?v=4";
 
 const PADDING = 40;
 const SCALE = 2;
@@ -83,38 +88,7 @@ function reflectIndex(index, length) {
   return index;
 }
 
-function detectBottomCurve(imageData) {
-  const { width, height, data } = imageData;
-  const bandHeight = Math.max(12, Math.round(height * 0.10));
-  const boundaryByX = new Int32Array(width);
-  let darkPixels = 0;
-  let visiblePixels = 0;
-
-  for (let x = 0; x < width; x += 1) {
-    let boundary = height - 1;
-    for (let y = height - 1; y >= height - bandHeight; y -= 1) {
-      const offset = (y * width + x) * 4;
-      if (data[offset + 3] === 0) continue;
-      visiblePixels += 1;
-      const luminance =
-        data[offset] * 0.299 +
-        data[offset + 1] * 0.587 +
-        data[offset + 2] * 0.114;
-      if (luminance < 72) {
-        darkPixels += 1;
-        boundary = y;
-      }
-    }
-    boundaryByX[x] = boundary;
-  }
-
-  if (visiblePixels === 0 || darkPixels / visiblePixels < 0.75) {
-    return null;
-  }
-  return boundaryByX;
-}
-
-function mirrorPad(imageData, pad) {
+function mirrorPad(imageData, pad, curveMode) {
   const { width, height } = imageData;
   const canvas = createCanvas(width + pad * 2, height + pad * 2);
   const context = canvas.getContext("2d", { willReadFrequently: true });
@@ -134,8 +108,13 @@ function mirrorPad(imageData, pad) {
   }
 
   context.putImageData(padded, 0, 0);
-  const boundaryByX = detectBottomCurve(imageData);
+  const boundaryByX = curveMode === "off"
+    ? null
+    : curveMode === "on"
+      ? new Int32Array(imageData.width)
+      : detectBottomCurve(imageData);
   extendMirroredBottomBorder(context, canvas, pad, imageData, boundaryByX);
+  canvas.curveEnabled = Boolean(boundaryByX);
   return canvas;
 }
 
@@ -152,29 +131,23 @@ function standardPad(imageData, pad, color) {
   context.fillRect(canvas.width - fillSize, 0, fillSize, canvas.height);
   context.fillRect(0, 0, canvas.width, fillSize);
   context.fillRect(0, canvas.height - fillSize, canvas.width, fillSize);
+  canvas.curveEnabled = false;
   return canvas;
 }
 
-function removeSecurityStamp(canvas, card, color, stampOptions) {
-  const stamp = card.security_stamp;
-  const isRareOrMythic = ["rare", "mythic"].includes(card.rarity);
-  const isUniversesBeyondStamp =
-    ["oval", "triangle"].includes(stamp) &&
-    card.promo_types?.includes("universesbeyond");
-  const isUniversesBeyondTriangle =
-    stamp === "triangle" && card.promo_types?.includes("universesbeyond");
-  const hasSupportedStamp =
-    (isRareOrMythic && ["oval", "triangle"].includes(stamp)) ||
-    isUniversesBeyondTriangle;
+function removeSecurityStamp(canvas, card, color, stampOptions, stampMode) {
+  const stamp = securityStampKind(card);
   if (
-    !hasSupportedStamp ||
-    (stamp === "oval" && !stampOptions.oval) ||
-    (stamp === "triangle" && !stampOptions.triangle) ||
-    card.frame !== "2015" ||
-    (card.full_art && !isUniversesBeyondStamp) ||
-    card.card_faces?.some((face) => Object.hasOwn(face, "loyalty"))
+    !supportsSecurityStampRemoval(card) ||
+    stampMode === "off" ||
+    (stampMode === "auto" && (
+      !stampOptions.enabled ||
+      (stamp === "oval" && !stampOptions.oval) ||
+      (stamp === "triangle" && !stampOptions.triangle)
+    )) ||
+    (stampMode === "on" && !["oval", "triangle"].includes(stamp))
   ) {
-    return;
+    return false;
   }
 
   const { width, height } = canvas;
@@ -193,7 +166,7 @@ function removeSecurityStamp(canvas, card, color, stampOptions) {
       Math.PI * 2,
     );
     context.fill();
-    return;
+    return true;
   }
 
   const triangleWidth = Math.trunc(width * 0.11);
@@ -212,6 +185,7 @@ function removeSecurityStamp(canvas, card, color, stampOptions) {
   );
   context.closePath();
   context.fill();
+  return true;
 }
 
 function upscale(canvas, scale) {
@@ -229,6 +203,8 @@ export async function extendAndUpscale(
   {
     signal,
     stampOptions = { enabled: false, oval: false, triangle: false },
+    curveMode = "auto",
+    stampMode = "auto",
   } = {},
 ) {
   const response = await fetch(imageUrl, { mode: "cors", signal });
@@ -248,14 +224,21 @@ export async function extendAndUpscale(
     const isBorderless = card.border_color === "borderless" && !solidColor;
     const flattened = extendCardCorners(original);
     const padded = isBorderless
-      ? mirrorPad(flattened, PADDING)
+      ? mirrorPad(flattened, PADDING, curveMode)
       : standardPad(flattened, PADDING, paddingColor);
-    if (stampOptions.enabled) {
-      removeSecurityStamp(padded, card, stampColor, stampOptions);
-    }
+    padded.stampRemoved = removeSecurityStamp(
+      padded,
+      card,
+      stampColor,
+      stampOptions,
+      stampMode,
+    );
     sourceCanvas.width = 0;
     sourceCanvas.height = 0;
-    return upscale(padded, SCALE);
+    const output = upscale(padded, SCALE);
+    output.curveEnabled = Boolean(padded.curveEnabled);
+    output.stampRemoved = Boolean(padded.stampRemoved);
+    return output;
   } finally {
     bitmap.close();
   }

@@ -20,7 +20,7 @@ function fixture() {
   return { pad, cardHeight, canvas, original, context, pixel, output: () => output };
 }
 
-test("tapers both black side rectangles without changing the card or upper margins", () => {
+test("curves both black side tapers without changing the card or upper margins", () => {
   const { pad, cardHeight, canvas, context, pixel } = fixture();
   extendMirroredBottomBorder(context, canvas, pad, { height: cardHeight }, [1]);
 
@@ -32,7 +32,10 @@ test("tapers both black side rectangles without changing the card or upper margi
     assert.deepEqual(pixel(outer, top - triangleHeight), mirrored);
     assert.deepEqual(pixel(outer, top - triangleHeight + 1), black);
     assert.deepEqual(pixel(outer + step, top - triangleHeight + 1), mirrored);
-    assert.deepEqual(pixel(outer + step, top - triangleHeight + 6), black);
+    assert.deepEqual(pixel(outer + step, top - triangleHeight + 2), mirrored);
+    assert.deepEqual(pixel(outer + step, top - triangleHeight + 3), black);
+    assert.deepEqual(pixel(outer + step * 2, top - triangleHeight + 7), mirrored);
+    assert.deepEqual(pixel(outer + step * 2, top - triangleHeight + 8), black);
     assert.deepEqual(pixel(inner, top - 1), mirrored);
     assert.deepEqual(pixel(inner, top), black);
     assert.deepEqual(pixel(inner, top + 1), black);

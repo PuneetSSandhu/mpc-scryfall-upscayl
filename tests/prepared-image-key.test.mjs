@@ -41,6 +41,14 @@ test("separates changed faces, images, and enabled stamp types", () => {
       triangle: false,
     }),
   );
+  assert.notEqual(
+    base,
+    preparedImageKey(card, face, 0, disabled, "on"),
+  );
+  assert.notEqual(
+    base,
+    preparedImageKey(card, face, 0, disabled, "auto", "on"),
+  );
 });
 
 test("ignores stamp choices while stamp removal is disabled", () => {

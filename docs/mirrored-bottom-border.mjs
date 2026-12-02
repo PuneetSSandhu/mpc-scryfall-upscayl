@@ -18,11 +18,13 @@ export function extendMirroredBottomBorder(context, canvas, pad, imageData, boun
       const sideDistance = x < pad
         ? x
         : x >= width - pad ? width - 1 - x : -1;
+      const curveProgress = sideDistance < 0 ? 0 : sideDistance / triangleRun;
+      const curvedRise = triangleRise * curveProgress * curveProgress;
       const inSideBorder = sideDistance >= 0 &&
         y >= Math.min(
           sideBorderStartY,
           sideBorderStartY - triangleHeight + 1 +
-            Math.ceil(sideDistance * triangleRise / triangleRun),
+            Math.ceil(curvedRise),
         );
       const inBottomMargin = y > cardBottom;
       if (!inSideBorder && !inBottomMargin) continue;

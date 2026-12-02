@@ -1,10 +1,13 @@
 "use strict";
 
-import { extendAndUpscale } from "./image-processing.js?v=37";
+import {
+  extendAndUpscale,
+} from "./image-processing.js?v=52";
+import { supportsSecurityStampRemoval } from "./security-stamp.mjs?v=4";
 import {
   preparedFaceGroupKey,
   preparedImageKey,
-} from "./prepared-image-key.mjs?v=1";
+} from "./prepared-image-key.mjs?v=3";
 import {
   makePrintingQuery,
   parseDeckText,
@@ -55,6 +58,8 @@ const outputUrls = new Set();
 const outputBlobs = new Map();
 const selectedOutputs = new Map();
 const preparedImageKeys = new Set();
+const curveModeOverrides = new Map();
+const stampModeOverrides = new Map();
 
 function updateSelectionControls() {
   const count = selectedOutputs.size;
@@ -66,6 +71,9 @@ function updateSelectionControls() {
   downloadAllButton.disabled =
     total === 0 || activeController !== null || downloadsInProgress;
   downloadSelectedButton.disabled = count === 0 || downloadsInProgress;
+  for (const button of preparedResults.querySelectorAll(".card-option-toggle")) {
+    button.disabled = activeController !== null;
+  }
 }
 
 function toggleSelectAllOutputs() {
@@ -462,6 +470,8 @@ function clearPreparedResults() {
   outputBlobs.clear();
   selectedOutputs.clear();
   preparedImageKeys.clear();
+  curveModeOverrides.clear();
+  stampModeOverrides.clear();
   preparedResults.replaceChildren();
   preparedSection.hidden = true;
   preparedStatus.textContent = "";
@@ -517,6 +527,30 @@ function makeOutputName(card, faceIndex, faceCount) {
   );
 }
 
+function makePreparedOptionToggle(label, option, enabled, imageName, onToggle) {
+  const control = document.createElement("button");
+  control.className = "card-option-toggle";
+  control.type = "button";
+  control.dataset.option = option;
+  control.setAttribute("role", "switch");
+  control.setAttribute("aria-checked", String(enabled));
+  control.setAttribute("aria-label", `${label} for ${imageName}`);
+  appendText(control, "span", "card-option-label", label);
+  const track = document.createElement("span");
+  track.className = "curve-toggle-track";
+  track.setAttribute("aria-hidden", "true");
+  const knob = document.createElement("span");
+  knob.className = "curve-toggle-knob";
+  track.append(knob);
+  control.append(track);
+  control.addEventListener("click", () => {
+    const nextEnabled = control.getAttribute("aria-checked") !== "true";
+    control.setAttribute("aria-checked", String(nextEnabled));
+    onToggle(nextEnabled);
+  });
+  return control;
+}
+
 function appendPreparedImage(
   card,
   query,
@@ -526,6 +560,14 @@ function appendPreparedImage(
   blob,
   container = preparedResults,
   preparedKey,
+  {
+    stampOptions,
+    curveMode = "auto",
+    curveEnabled = curveMode === "on",
+    stampMode = "auto",
+    stampRemoved = stampMode === "on",
+    insertBefore = null,
+  } = {},
 ) {
   const url = URL.createObjectURL(blob);
   outputUrls.add(url);
@@ -537,6 +579,10 @@ function appendPreparedImage(
   article.className = "card-result";
   article.dataset.preparedCardId = card.id;
   article.dataset.preparedImageKey = preparedKey;
+  article.dataset.curveMode = curveMode;
+  article.dataset.curveEnabled = String(curveEnabled);
+  article.dataset.stampMode = stampMode;
+  article.dataset.stampRemoved = String(stampRemoved);
   preparedImageKeys.add(preparedKey);
   if (faceCount > 1) article.classList.add("card-result--double-face");
   const header = document.createElement("header");
@@ -587,7 +633,45 @@ function appendPreparedImage(
 
   const footer = document.createElement("footer");
   footer.className = "card-result-footer";
-  appendText(footer, "span", "", artistCredit);
+  appendText(footer, "span", "artist-credit", artistCredit);
+  const options = [];
+  if (card.border_color === "borderless") {
+    options.push(makePreparedOptionToggle(
+      "Extend bottom curve",
+      "curve",
+      curveEnabled,
+      imageName,
+      (enabled) => reprocessPreparedImage({
+        article,
+        card,
+        query,
+        face,
+        faceIndex,
+        faceCount,
+        stampOptions,
+        curveMode: enabled ? "on" : "off",
+      }),
+    ));
+  }
+  if (supportsSecurityStampRemoval(card)) {
+    options.push(makePreparedOptionToggle(
+      "Remove security stamp",
+      "stamp",
+      stampRemoved,
+      imageName,
+      (enabled) => reprocessPreparedImage({
+        article,
+        card,
+        query,
+        face,
+        faceIndex,
+        faceCount,
+        stampOptions,
+        stampMode: enabled ? "on" : "off",
+      }),
+    ));
+  }
+  footer.append(...options);
   const selectButton = document.createElement("button");
   selectButton.className = "button button-secondary selection-button";
   selectButton.type = "button";
@@ -633,16 +717,145 @@ function appendPreparedImage(
   });
   footer.append(download);
   article.append(footer);
-  appendPreparedItem(container, article);
+  appendPreparedItem(container, article, insertBefore);
   updateSelectionControls();
+  return article;
 }
 
-function appendPreparedItem(container, item) {
+function appendPreparedItem(container, item, insertBefore = null) {
   if (container !== preparedResults) {
     const group = container.parentElement;
     if (group && !group.isConnected) preparedResults.append(group);
   }
-  container.append(item);
+  container.insertBefore(item, insertBefore);
+}
+
+function removePreparedArticle(article) {
+  const download = article.querySelector("a[download]");
+  if (download) {
+    const url = download.href;
+    URL.revokeObjectURL(url);
+    outputUrls.delete(url);
+    outputBlobs.delete(url);
+    selectedOutputs.delete(url);
+  }
+  preparedImageKeys.delete(article.dataset.preparedImageKey);
+  article.remove();
+}
+
+async function reprocessPreparedImage({
+  article,
+  card,
+  query,
+  face,
+  faceIndex,
+  faceCount,
+  stampOptions,
+  curveMode,
+  stampMode,
+}) {
+  if (activeController || article.isConnected === false) return;
+
+  const previousCurveMode = article.dataset.curveMode || "auto";
+  const previousStampMode = article.dataset.stampMode || "auto";
+  const nextCurveMode = curveMode ?? previousCurveMode;
+  const nextStampMode = stampMode ?? previousStampMode;
+  const autoKey = preparedImageKey(
+    card,
+    face,
+    faceIndex,
+    stampOptions,
+    "auto",
+    "auto",
+  );
+  const preparedKey = preparedImageKey(
+    card,
+    face,
+    faceIndex,
+    stampOptions,
+    nextCurveMode,
+    nextStampMode,
+  );
+  const container = article.parentElement;
+  const imageName = face.name || card.name;
+  const wasSelected = article.dataset.selected === "true";
+
+  activeController = new AbortController();
+  const { signal } = activeController;
+  cancelButton.hidden = false;
+  curveModeOverrides.set(autoKey, nextCurveMode);
+  stampModeOverrides.set(autoKey, nextStampMode);
+  preparedStatus.textContent = `Updating image options for ${imageName}…`;
+  updateSelectionControls();
+  updateQueryCount();
+
+  try {
+    const imageUrl = face.image_uris?.png || face.image_uris?.large;
+    if (!imageUrl) throw new Error("Scryfall did not provide an original image.");
+    const { blob, curveEnabled, stampRemoved } = await processImageInBrowser(
+      imageUrl,
+      card,
+      signal,
+      stampOptions,
+      nextCurveMode,
+      nextStampMode,
+    );
+    if (signal.aborted) {
+      throw new DOMException("Image processing cancelled.", "AbortError");
+    }
+    const replacement = appendPreparedImage(
+      card,
+      query,
+      face,
+      faceIndex,
+      faceCount,
+      blob,
+      container,
+      preparedKey,
+      {
+        stampOptions,
+        curveMode: nextCurveMode,
+        curveEnabled,
+        stampMode: nextStampMode,
+        stampRemoved,
+        insertBefore: article,
+      },
+    );
+    removePreparedArticle(article);
+    if (wasSelected) {
+      replacement.querySelector(".selection-button").applySelection(true);
+    }
+    preparedStatus.textContent =
+      `Updated image options for ${imageName}.`;
+  } catch (error) {
+    curveModeOverrides.set(autoKey, previousCurveMode);
+    stampModeOverrides.set(autoKey, previousStampMode);
+    const curveControl = article.querySelector('[data-option="curve"]');
+    if (curveControl) {
+      const enabled =
+        previousCurveMode === "on" ||
+        (previousCurveMode === "auto" && article.dataset.curveEnabled === "true");
+      curveControl.setAttribute("aria-checked", String(enabled));
+    }
+    const stampControl = article.querySelector('[data-option="stamp"]');
+    if (stampControl) {
+      const enabled =
+        previousStampMode === "on" ||
+        (previousStampMode === "auto" && article.dataset.stampRemoved === "true");
+      stampControl.setAttribute("aria-checked", String(enabled));
+    }
+    if (error.name !== "AbortError") {
+      preparedStatus.textContent =
+        `Could not update image options for ${imageName}: ${error.message}`;
+    } else {
+      preparedStatus.textContent = `Cancelled the image options update for ${imageName}.`;
+    }
+  } finally {
+    activeController = null;
+    cancelButton.hidden = true;
+    updateSelectionControls();
+    updateQueryCount();
+  }
 }
 
 function makePreparedFaceGroup(card, faceCount, groupKey) {
@@ -830,16 +1043,29 @@ function canvasToBlob(canvas) {
   });
 }
 
-function processImageInBrowser(imageUrl, card, signal, stampOptions) {
+function processImageInBrowser(
+  imageUrl,
+  card,
+  signal,
+  stampOptions,
+  curveMode = "auto",
+  stampMode = "auto",
+) {
   if (typeof Worker !== "function" || typeof OffscreenCanvas !== "function") {
     return extendAndUpscale(imageUrl, card, {
       signal,
       stampOptions,
-    }).then(canvasToBlob);
+      curveMode,
+      stampMode,
+    }).then(async (canvas) => ({
+      blob: await canvasToBlob(canvas),
+      curveEnabled: canvas.curveEnabled,
+      stampRemoved: canvas.stampRemoved,
+    }));
   }
 
   return new Promise((resolve, reject) => {
-    const worker = new Worker(new URL("./image-worker.js?v=37", import.meta.url), {
+    const worker = new Worker(new URL("./image-worker.js?v=52", import.meta.url), {
       type: "module",
     });
     let settled = false;
@@ -859,8 +1085,15 @@ function processImageInBrowser(imageUrl, card, signal, stampOptions) {
     worker.addEventListener(
       "message",
       (event) => {
-        if (event.data.ok) finish(resolve, event.data.blob);
-        else finish(reject, new Error(event.data.error));
+        if (event.data.ok) {
+          finish(resolve, {
+            blob: event.data.blob,
+            curveEnabled: event.data.curveEnabled,
+            stampRemoved: event.data.stampRemoved,
+          });
+        } else {
+          finish(reject, new Error(event.data.error));
+        }
       },
       { once: true },
     );
@@ -873,7 +1106,15 @@ function processImageInBrowser(imageUrl, card, signal, stampOptions) {
     signal.addEventListener("abort", onAbort, { once: true });
 
     if (signal.aborted) onAbort();
-    else worker.postMessage({ imageUrl, card, stampOptions });
+    else {
+      worker.postMessage({
+        imageUrl,
+        card,
+        stampOptions,
+        curveMode,
+        stampMode,
+      });
+    }
   });
 }
 
@@ -901,7 +1142,24 @@ async function prepareAllImages() {
       : null;
     if (faceGroup) faceGroups.set(groupKey, faceGroup);
     return faces.flatMap(({ face }, faceIndex) => {
-      const preparedKey = preparedImageKey(card, face, faceIndex, stampOptions);
+      const autoKey = preparedImageKey(
+        card,
+        face,
+        faceIndex,
+        stampOptions,
+        "auto",
+        "auto",
+      );
+      const curveMode = curveModeOverrides.get(autoKey) || "auto";
+      const stampMode = stampModeOverrides.get(autoKey) || "auto";
+      const preparedKey = preparedImageKey(
+        card,
+        face,
+        faceIndex,
+        stampOptions,
+        curveMode,
+        stampMode,
+      );
       if (preparedImageKeys.has(preparedKey)) {
         retained += 1;
         return [];
@@ -913,6 +1171,8 @@ async function prepareAllImages() {
         faceIndex,
         faceCount: faces.length,
         preparedKey,
+        curveMode,
+        stampMode,
         container: faceGroup?.faceContainers[faceIndex] || preparedResults,
       }];
     });
@@ -946,6 +1206,8 @@ async function prepareAllImages() {
       faceIndex,
       faceCount,
       preparedKey,
+      curveMode,
+      stampMode,
       container,
     } = jobs[index];
     preparedStatus.textContent =
@@ -955,11 +1217,13 @@ async function prepareAllImages() {
     try {
       const imageUrl = face.image_uris?.png || face.image_uris?.large;
       if (!imageUrl) throw new Error("Scryfall did not provide an original image.");
-      const blob = await processImageInBrowser(
+      const { blob, curveEnabled, stampRemoved } = await processImageInBrowser(
         imageUrl,
         card,
         signal,
         stampOptions,
+        curveMode,
+        stampMode,
       );
       if (signal.aborted) break;
       appendPreparedImage(
@@ -971,6 +1235,13 @@ async function prepareAllImages() {
         blob,
         container,
         preparedKey,
+        {
+          stampOptions,
+          curveMode,
+          curveEnabled,
+          stampMode,
+          stampRemoved,
+        },
       );
       completed += 1;
     } catch (error) {
