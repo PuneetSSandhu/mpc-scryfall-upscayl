@@ -37,15 +37,18 @@ const preparedStatus = document.querySelector("#prepared-status");
 const preparedResults = document.querySelector("#prepared-results");
 const selectionCount = document.querySelector("#selection-count");
 const selectAllButton = document.querySelector("#select-all-button");
+const chooseFolderButton = document.querySelector("#choose-folder-button");
 const downloadAllButton = document.querySelector("#download-all-button");
 const downloadSelectedButton = document.querySelector("#download-selected-button");
 
 let activeController = null;
 let foundCards = [];
 let downloadsInProgress = false;
+let saveDirectory = null;
 let cachedSearchKey = null;
 let nextScryfallRequestAt = 0;
 const outputUrls = new Set();
+const outputBlobs = new Map();
 const selectedOutputs = new Map();
 
 function updateSelectionControls() {
@@ -103,6 +106,7 @@ function updateQueryCount() {
   exportButton.disabled = count === 0 || activeController !== null;
   queryInput.disabled = activeController !== null;
   importInput.disabled = activeController !== null;
+  results.classList.toggle("is-busy", activeController !== null);
 }
 
 function setStatus(message, kind = "info") {
@@ -450,6 +454,7 @@ function appendEmptyState() {
 function clearPreparedResults() {
   for (const url of outputUrls) URL.revokeObjectURL(url);
   outputUrls.clear();
+  outputBlobs.clear();
   selectedOutputs.clear();
   preparedResults.replaceChildren();
   preparedSection.hidden = true;
@@ -484,6 +489,7 @@ function appendPreparedImage(
 ) {
   const url = URL.createObjectURL(blob);
   outputUrls.add(url);
+  outputBlobs.set(url, blob);
   const fileName = makeOutputName(card, faceIndex, faceCount);
   const imageName = face.name || card.name;
 
@@ -575,15 +581,13 @@ function appendPreparedImage(
   download.href = url;
   download.download = fileName;
   download.textContent = "Download PNG";
-  if (faceCount > 1) {
-    download.addEventListener("click", (event) => {
-      event.preventDefault();
-      requestDownloads(
-        expandDoubleFaceDownloads([[download.href, download.download]]),
-        `both faces of ${card.name || query}`,
-      );
-    });
-  }
+  download.addEventListener("click", (event) => {
+    event.preventDefault();
+    requestDownloads(
+      expandDoubleFaceDownloads([[download.href, download.download]]),
+      faceCount > 1 ? `both faces of ${card.name || query}` : fileName,
+    );
+  });
   footer.append(download);
   article.append(footer);
   appendPreparedItem(container, article);
@@ -654,6 +658,42 @@ function downloadAllImages() {
   requestDownloads(all, `all ${all.length} prepared ${all.length === 1 ? "image" : "images"}`);
 }
 
+async function chooseSaveFolder() {
+  try {
+    saveDirectory = await window.showDirectoryPicker({ mode: "readwrite" });
+    chooseFolderButton.textContent = `Saving to: ${saveDirectory.name}`;
+  } catch (error) {
+    if (error.name !== "AbortError") {
+      preparedStatus.textContent = `Could not use that folder: ${error.message}`;
+    }
+  }
+}
+
+async function ensureSaveDirectory() {
+  if (saveDirectory) return true;
+  if (typeof window.showDirectoryPicker !== "function") return false;
+
+  try {
+    saveDirectory = await window.showDirectoryPicker({ mode: "readwrite" });
+    chooseFolderButton.textContent = `Saving to: ${saveDirectory.name}`;
+    return true;
+  } catch (error) {
+    if (error.name !== "AbortError") {
+      preparedStatus.textContent = `Could not use that folder: ${error.message}`;
+    }
+    return false;
+  }
+}
+
+async function saveToDirectory(url, fileName) {
+  const blob = outputBlobs.get(url);
+  if (!blob) throw new Error("The prepared image is no longer available.");
+  const handle = await saveDirectory.getFileHandle(fileName, { create: true });
+  const writable = await handle.createWritable();
+  await writable.write(blob);
+  await writable.close();
+}
+
 async function requestDownloads(downloads, description) {
   if (downloadsInProgress) return;
   downloadsInProgress = true;
@@ -661,6 +701,26 @@ async function requestDownloads(downloads, description) {
   downloadSelectedButton.disabled = true;
 
   try {
+    if (typeof window.showDirectoryPicker === "function") {
+      if (!await ensureSaveDirectory()) return;
+
+      for (const [index, [url, fileName]] of downloads.entries()) {
+        preparedStatus.textContent =
+          `Saving ${index + 1} of ${downloads.length} to ${saveDirectory.name}…`;
+        await saveToDirectory(url, fileName);
+      }
+      preparedStatus.textContent =
+        `Saved ${downloads.length} ${downloads.length === 1 ? "file" : "files"} ` +
+        `to ${saveDirectory.name} (${description}).`;
+      return;
+    }
+
+    const userAgent = navigator.userAgent.toLowerCase();
+    const isFirefox = userAgent.includes("firefox");
+    const isSafari =
+      userAgent.includes("safari") &&
+      !userAgent.includes("chrome") &&
+      !userAgent.includes("chromium");
     for (const [index, [url, fileName]] of downloads.entries()) {
       preparedStatus.textContent =
         `Downloading ${index + 1} of ${downloads.length} (${description})…`;
@@ -673,9 +733,21 @@ async function requestDownloads(downloads, description) {
       link.remove();
       if (index < downloads.length - 1) await delay(DOWNLOAD_INTERVAL_MS);
     }
-    preparedStatus.textContent =
-      `Requested ${downloads.length} ${downloads.length === 1 ? "download" : "downloads"} ` +
-      `for ${description}. Allow multiple downloads if your browser prompts.`;
+    if (isFirefox) {
+      preparedStatus.textContent =
+        `Requested ${downloads.length} ${downloads.length === 1 ? "download" : "downloads"} ` +
+        `for ${description}. Firefox cannot choose a webpage folder automatically: open Settings → General → Downloads and enable “Always ask you where to save files” to choose a destination.`;
+    } else if (isSafari) {
+      preparedStatus.textContent =
+        `Requested ${downloads.length} ${downloads.length === 1 ? "download" : "downloads"} ` +
+        `for ${description}. Safari cannot choose a webpage folder automatically: open Safari Settings → General and set “File download location” to “Ask for each download” to choose a destination.`;
+    } else {
+      preparedStatus.textContent =
+        `Requested ${downloads.length} ${downloads.length === 1 ? "download" : "downloads"} ` +
+        `for ${description}. Allow multiple downloads if your browser prompts.`;
+    }
+  } catch (error) {
+    preparedStatus.textContent = `Saving failed: ${error.message}`;
   } finally {
     downloadsInProgress = false;
     updateSelectionControls();
@@ -1132,6 +1204,10 @@ searchButton.addEventListener("click", searchCards);
 prepareButton.addEventListener("click", prepareAllImages);
 stampRemovalToggle.addEventListener("change", updateQueryCount);
 selectAllButton.addEventListener("click", toggleSelectAllOutputs);
+if (typeof window.showDirectoryPicker === "function") {
+  chooseFolderButton.hidden = false;
+  chooseFolderButton.addEventListener("click", chooseSaveFolder);
+}
 downloadAllButton.addEventListener("click", downloadAllImages);
 cancelButton.addEventListener("click", () => activeController?.abort());
 exportButton.addEventListener("click", exportSearches);

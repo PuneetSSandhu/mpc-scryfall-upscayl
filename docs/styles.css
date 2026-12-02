@@ -359,7 +359,8 @@ code {
 }
 
 .status-group {
-  max-width: 55%;
+  flex: none;
+  width: min(360px, 55%);
   display: flex;
   flex-direction: column;
   align-items: flex-end;
@@ -375,7 +376,7 @@ code {
 }
 
 .search-progress {
-  width: min(320px, 100%);
+  width: 100%;
   height: 8px;
   overflow: hidden;
   border: 0;
@@ -511,6 +512,10 @@ code {
   color: var(--muted);
   font-size: 0.76rem;
   line-height: 1.4;
+}
+
+.results-grid.is-busy .printing-control {
+  display: none;
 }
 
 .printing-control {
@@ -675,8 +680,8 @@ code {
   }
 
   .status-group {
-    max-width: 100%;
     width: 100%;
+    max-width: 100%;
     align-items: flex-start;
   }
 

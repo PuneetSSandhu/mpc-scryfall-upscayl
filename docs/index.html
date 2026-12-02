@@ -14,8 +14,8 @@
     >
     <title>Scryfall Card Library</title>
     <link rel="icon" href="./favicon.svg" type="image/svg+xml">
-    <link rel="stylesheet" href="./styles.css?v=9">
-    <script type="module" src="./app.js?v=34"></script>
+    <link rel="stylesheet" href="./styles.css?v=10">
+    <script type="module" src="./app.js?v=40"></script>
   </head>
   <body>
     <div class="page-shell">
@@ -165,6 +165,7 @@
           <p class="processing-note">
             Images are processed in this browser. Bleed is added around the card and the result is resized to 2×;
             original artwork and copyright notices are retained; the optional security-stamp toggle alters only the identified stamp.
+            Firefox and Safari do not allow websites to choose a save folder. In Firefox, enable “Always ask you where to save files” under Settings → General → Downloads. In Safari, set “File download location” to “Ask for each download” under Settings → General.
           </p>
           <div class="prepared-actions">
             <span id="selection-count" class="selection-count" aria-live="polite">0 selected</span>
@@ -174,6 +175,12 @@
               type="button"
               disabled
             >Select all</button>
+            <button
+              id="choose-folder-button"
+              class="button button-secondary"
+              type="button"
+              hidden
+            >Choose save folder</button>
             <button
               id="download-all-button"
               class="button button-secondary"
