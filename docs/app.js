@@ -12,11 +12,10 @@ import {
   fetchScryfallPrintings,
   getBatchablePrintingQueries,
   ScryfallFetchError,
-  ScryfallRateLimitError,
-} from "./scryfall-client.mjs?v=9";
+} from "./scryfall-client.mjs?v=11";
 
 const STORAGE_KEY = "mpc-scryfall-library-searches-v1";
-const RATE_LIMIT_DELAY_MS = 110;
+const RATE_LIMIT_DELAY_MS = 750;
 
 const queryInput = document.querySelector("#card-queries");
 const queryCount = document.querySelector("#query-count");
@@ -31,6 +30,7 @@ const importInput = document.querySelector("#import-file");
 const exportButton = document.querySelector("#export-button");
 const results = document.querySelector("#results");
 const status = document.querySelector("#status");
+const searchProgress = document.querySelector("#search-progress");
 const preparedSection = document.querySelector("#prepared-section");
 const preparedStatus = document.querySelector("#prepared-status");
 const preparedResults = document.querySelector("#prepared-results");
@@ -42,7 +42,7 @@ const downloadSelectedButton = document.querySelector("#download-selected-button
 let activeController = null;
 let foundCards = [];
 let cachedSearchKey = null;
-let nextPrintingRequestAt = 0;
+let nextScryfallRequestAt = 0;
 const outputUrls = new Set();
 const selectedOutputs = new Map();
 
@@ -107,6 +107,33 @@ function setStatus(message, kind = "info") {
   status.dataset.kind = kind;
 }
 
+function updateSearchProgress(completed, total, waiting = false) {
+  if (!activeController || total <= 0) {
+    searchProgress.hidden = true;
+    delete searchProgress.dataset.waiting;
+    return;
+  }
+
+  searchProgress.hidden = false;
+  searchProgress.max = total;
+  if (waiting) {
+    searchProgress.removeAttribute("value");
+    searchProgress.dataset.waiting = "true";
+    return;
+  }
+
+  searchProgress.value = Math.min(completed, total);
+  delete searchProgress.dataset.waiting;
+}
+
+function describeRetry({ reason, retryNumber, maxRetries, delayMs }) {
+  const delaySeconds = Math.ceil(delayMs / 1000);
+  if (reason === "rate-limit") {
+    return `Scryfall is rate-limiting requests. Waiting ${delaySeconds}s before automatically resuming.`;
+  }
+  return `Scryfall's response is unavailable to the browser. Retrying in ${delaySeconds}s (${retryNumber}/${maxRetries}); this may be a network/CORS issue or a hidden rate-limit response.`;
+}
+
 function saveSearches() {
   try {
     localStorage.setItem(STORAGE_KEY, queryInput.value);
@@ -126,18 +153,7 @@ function loadSearches() {
 }
 
 function findCard(query, signal, options = {}) {
-  return fetchScryfallCard(query, signal, {
-    onRetry: ({ reason, retryNumber, maxRetries, delayMs }) => {
-      const message =
-        reason === "rate-limit"
-          ? "Scryfall rate-limited this request."
-          : "The browser could not read Scryfall's response (network/CORS).";
-      setStatus(
-        `${message} Retrying in ${Math.ceil(delayMs / 1000)}s (${retryNumber}/${maxRetries}): ${query}`,
-      );
-    },
-    ...options,
-  });
+  return fetchScryfallCard(query, signal, options);
 }
 
 function cardFaces(card) {
@@ -175,10 +191,11 @@ function formatPrinting(card) {
     `${releaseYear ? ` · ${releaseYear}` : ""} · ${language}${finishes}`;
 }
 
-async function waitForPrintingRequest(signal) {
+async function waitForScryfallRequest(signal) {
   const now = Date.now();
-  const waitMs = Math.max(0, nextPrintingRequestAt - now);
-  nextPrintingRequestAt = Math.max(now, nextPrintingRequestAt) + 500;
+  const waitMs = Math.max(0, nextScryfallRequestAt - now);
+  nextScryfallRequestAt =
+    Math.max(now, nextScryfallRequestAt) + RATE_LIMIT_DELAY_MS;
   if (waitMs > 0) await delay(waitMs, signal);
 }
 
@@ -260,10 +277,9 @@ function makePrintingSelector(card, query, article) {
     if (printings || loading) return loading;
     message.textContent = "Loading all printings from Scryfall…";
     loading = fetchScryfallPrintings(card, undefined, {
-      beforeFetch: waitForPrintingRequest,
-      onRetry: ({ retryNumber, maxRetries, delayMs }) => {
-        message.textContent =
-          `Retrying in ${Math.ceil(delayMs / 1000)}s (${retryNumber}/${maxRetries})…`;
+      beforeFetch: waitForScryfallRequest,
+      onRetry: (retry) => {
+        message.textContent = `${describeRetry(retry)}…`;
       },
     })
       .then((items) => {
@@ -809,24 +825,10 @@ async function searchCards() {
   let failed = 0;
   let stopReason = null;
   let cacheHits = 0;
-  let lastRequestAt = 0;
-  let lastRequestSpacingMs = 0;
-  const beforeRequest = (minimumSpacingMs) => async (requestSignal) => {
-    if (lastRequestAt) {
-      const requiredSpacingMs = Math.max(
-        minimumSpacingMs,
-        lastRequestSpacingMs,
-      );
-      const remainingDelay =
-        requiredSpacingMs - (Date.now() - lastRequestAt);
-      if (remainingDelay > 0) await delay(remainingDelay, requestSignal);
-    }
-    lastRequestAt = Date.now();
-    lastRequestSpacingMs = minimumSpacingMs;
-  };
   let batchResults = new Map();
   let batchErrors = new Map();
   let batchStopped = false;
+  updateSearchProgress(found, queries.length, true);
   setStatus(
     isResuming
       ? `Resuming search: ${found} of ${queries.length} already found…`
@@ -836,9 +838,21 @@ async function searchCards() {
   try {
     const batchableQueries = getBatchablePrintingQueries(remainingQueries);
     if (batchableQueries.length > 0) {
-      setStatus(`Fetching ${batchableQueries.length} exact printings in batches…`);
+      setStatus(`Fetching ${batchableQueries.length} set-specific searches in batches…`);
       try {
         const batch = await fetchScryfallCardsBatch(batchableQueries, signal, {
+          onRetry: (retry) => {
+            updateSearchProgress(found + failed, queries.length, true);
+            setStatus(
+              `${describeRetry(retry)} ${found + failed} of ${queries.length} cards completed.`,
+            );
+          },
+          onProgress: ({ completedQueries }) => {
+            updateSearchProgress(
+              found + failed + completedQueries,
+              queries.length,
+            );
+          },
           onCacheHit: () => {
             cacheHits += 1;
           },
@@ -848,27 +862,24 @@ async function searchCards() {
                 `Persistent card cache unavailable (${error.message}); using Scryfall directly.`;
             }
           },
-          beforeFetch: beforeRequest(500),
+          beforeFetch: waitForScryfallRequest,
         });
         batchResults = batch.cards;
         batchErrors = batch.errors;
 
-        const rateLimitedQueries = [];
+        const unavailableQueries = [];
         for (const [query, error] of batchErrors) {
-          if (
-            error instanceof ScryfallRateLimitError ||
-            error instanceof ScryfallFetchError
-          ) {
+          if (error instanceof ScryfallFetchError) {
             appendError(query, error);
-            rateLimitedQueries.push(error);
+            unavailableQueries.push(error);
             failed += 1;
           } else if (!cacheWarning) {
             cacheWarning =
               `Scryfall's batch lookup failed (${error.message}); retrying those cards individually.`;
           }
         }
-        if (rateLimitedQueries.length > 0) {
-          stopReason = rateLimitedQueries[0];
+        if (unavailableQueries.length > 0) {
+          stopReason = unavailableQueries[0];
           batchStopped = true;
           for (const query of remainingQueries) {
             if (batchResults.has(query) || batchErrors.has(query)) continue;
@@ -905,29 +916,35 @@ async function searchCards() {
                     `Persistent card cache unavailable (${error.message}); using Scryfall directly.`;
                 }
               },
-              beforeFetch: beforeRequest(RATE_LIMIT_DELAY_MS),
+              onRetry: (retry) => {
+                updateSearchProgress(found + failed, queries.length, true);
+                setStatus(
+                  `${describeRetry(retry)} ${found + failed} of ${queries.length} cards completed.`,
+                );
+              },
+              beforeFetch: waitForScryfallRequest,
             });
         foundCards.push({ card, query });
         completedQueries.add(query);
         results.append(makeCardResult(card, query));
         found += 1;
+        updateSearchProgress(found + failed, queries.length);
       } catch (error) {
         if (error.name === "AbortError") break;
         appendError(query, error);
         failed += 1;
-        if (
-          error instanceof ScryfallRateLimitError ||
-          error instanceof ScryfallFetchError
-        ) {
+        updateSearchProgress(found + failed, queries.length);
+        if (error instanceof ScryfallFetchError) {
           stopReason = error;
           break;
         }
       }
-
     }
   } finally {
     activeController = null;
     cancelButton.hidden = true;
+    searchProgress.hidden = true;
+    delete searchProgress.dataset.waiting;
     updateQueryCount();
   }
 
@@ -938,12 +955,7 @@ async function searchCards() {
     (cacheWarning ? ` ${cacheWarning}` : "");
   if (stopReason instanceof ScryfallFetchError) {
     setStatus(
-      `Scryfall's response was blocked by a network/CORS error. ${found} found, ${failed} failed. Click Search to resume the remaining cards.${finalSearchNote}`,
-      "error",
-    );
-  } else if (stopReason) {
-    setStatus(
-      `Scryfall continued rate limiting this search. ${found} found, ${failed} failed. Click Search to resume the remaining cards.${finalSearchNote}`,
+      `The browser could not read Scryfall's response after several retries. This may be a network/CORS problem or a rate-limit response whose status was hidden. ${found} found, ${failed} failed. Click Search to resume the remaining cards.${finalSearchNote}`,
       "error",
     );
   } else if (signal.aborted) {

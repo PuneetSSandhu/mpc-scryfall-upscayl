@@ -8,7 +8,6 @@ import {
   fetchScryfallPrintings,
   getBatchablePrintingQueries,
   ScryfallFetchError,
-  ScryfallRateLimitError,
 } from "../docs/scryfall-client.mjs";
 
 function response(data, status, headers = {}) {
@@ -46,30 +45,51 @@ test("retries 429 responses using Retry-After and returns the card", async () =>
 
   assert.equal(card.name, "Sauron, the Dark Lord");
   assert.equal(calls, 2);
-  assert.deepEqual(waits, [10000]);
+  assert.deepEqual(waits, [30000]);
   assert.deepEqual(retries, [
     {
       reason: "rate-limit",
       retryNumber: 1,
-      maxRetries: 3,
-      delayMs: 10000,
+      delayMs: 30000,
     },
   ]);
 });
 
-test("stops retrying after the configured limit", async () => {
+test("continues retrying 429 responses until Scryfall returns the card", async () => {
+  const waits = [];
+  let calls = 0;
+  const card = await fetchScryfallCard("set:ltr cn:744", undefined, {
+    fetchImpl: async () => {
+      calls += 1;
+      if (calls < 4) return response({ details: "Rate limited" }, 429);
+      return response({ object: "card", name: "Sauron, the Dark Lord" }, 200);
+    },
+    wait: async (delayMs) => waits.push(delayMs),
+  });
+
+  assert.equal(card.name, "Sauron, the Dark Lord");
+  assert.equal(calls, 4);
+  assert.deepEqual(waits, [30000, 60000, 120000]);
+});
+
+test("can cancel while waiting for an automatic rate-limit retry", async () => {
+  const controller = new AbortController();
   let calls = 0;
   await assert.rejects(
-    fetchScryfallCard("set:ltr cn:744", undefined, {
+    fetchScryfallCard("set:ltr cn:744", controller.signal, {
       fetchImpl: async () => {
         calls += 1;
         return response({ details: "Rate limited" }, 429);
       },
-      wait: async () => {},
+      wait: async (delayMs) => {
+        assert.equal(delayMs, 30000);
+        controller.abort();
+        throw new DOMException("Search cancelled.", "AbortError");
+      },
     }),
-    ScryfallRateLimitError,
+    { name: "AbortError" },
   );
-  assert.equal(calls, 4);
+  assert.equal(calls, 1);
 });
 
 test("retries browser network or CORS failures before returning the card", async () => {
@@ -88,13 +108,13 @@ test("retries browser network or CORS failures before returning the card", async
 
   assert.equal(card.name, "Sauron, the Dark Lord");
   assert.equal(calls, 2);
-  assert.deepEqual(waits, [10000]);
+  assert.deepEqual(waits, [30000]);
   assert.deepEqual(retries, [
     {
       reason: "network",
       retryNumber: 1,
-      maxRetries: 2,
-      delayMs: 10000,
+      maxRetries: 3,
+      delayMs: 30000,
     },
   ]);
 });
@@ -112,8 +132,8 @@ test("stops after repeated browser network or CORS failures", async () => {
     }),
     ScryfallFetchError,
   );
-  assert.equal(calls, 3);
-  assert.deepEqual(waits, [10000, 20000]);
+  assert.equal(calls, 4);
+  assert.deepEqual(waits, [30000, 60000, 120000]);
 });
 
 test("does not retry ordinary Scryfall errors", async () => {
@@ -253,10 +273,11 @@ test("rejects printings URLs outside the Scryfall API", async () => {
   );
 });
 
-test("batches exact printing lookups and caches returned card objects", async () => {
+test("batches set-specific lookups and caches returned card objects", async () => {
   const queries = [
     "Lightning Bolt set:sta cn:42",
     "Sauron, the Dark Lord set:ltr cn:744",
+    "Adarkar Wastes set:eoc",
     "s:mh3 t:creature",
     "Lightning Bolt set:sta cn:42 lang:ja",
   ];
@@ -276,6 +297,10 @@ test("batches exact printing lookups and caches returned card objects", async ()
       requestUrl.searchParams.get("q"),
       /\(name:"Sauron, the Dark Lord" set:ltr cn:744\)/,
     );
+    assert.match(
+      requestUrl.searchParams.get("q"),
+      /\(name:"Adarkar Wastes" set:eoc\)/,
+    );
     return response(
       {
         object: "list",
@@ -294,6 +319,13 @@ test("batches exact printing lookups and caches returned card objects", async ()
             set: "ltr",
             collector_number: "744",
           },
+          {
+            object: "card",
+            id: "adarkar-wastes",
+            name: "Adarkar Wastes",
+            set: "eoc",
+            collector_number: "147",
+          },
         ],
         not_found: [],
       },
@@ -301,7 +333,7 @@ test("batches exact printing lookups and caches returned card objects", async ()
     );
   };
 
-  assert.deepEqual(getBatchablePrintingQueries(queries), queries.slice(0, 2));
+  assert.deepEqual(getBatchablePrintingQueries(queries), queries.slice(0, 3));
   const result = await fetchScryfallCardsBatch(queries, undefined, {
     fetchImpl,
     storage,
@@ -318,15 +350,17 @@ test("batches exact printing lookups and caches returned card objects", async ()
   assert.equal(fetchCalls, 1);
   assert.equal(result.cards.get(queries[0]).id, "lightning-bolt");
   assert.equal(result.cards.get(queries[1]).id, "sauron");
-  assert.equal(result.cards.has(queries[2]), false);
+  assert.equal(result.cards.get(queries[2]).id, "adarkar-wastes");
   assert.equal(result.cards.has(queries[3]), false);
-  assert.equal(cachedResult.cards.size, 2);
+  assert.equal(cachedResult.cards.has(queries[4]), false);
+  assert.equal(cachedResult.cards.size, 3);
 });
 
 test("splits batched search requests before Scryfall's query-length limit", async () => {
-  const queries = Array.from(
-    { length: 76 },
-    (_, index) => `Test Card ${index + 1} set:tst cn:${index + 1}`,
+  const queries = Array.from({ length: 76 }, (_, index) =>
+    index % 2 === 0
+      ? `Test Card ${index + 1} set:tst`
+      : `Test Card ${index + 1} set:tst cn:${index + 1}`,
   );
   const queryLengths = [];
   let identifierCount = 0;
@@ -338,7 +372,7 @@ test("splits batched search requests before Scryfall's query-length limit", asyn
       queryLengths.push(batchQuery.length);
       const identifiers = [
         ...batchQuery.matchAll(
-          /\(name:"([^"]+)" set:([a-z\d]{2,8}) cn:([a-z\d.*\/-]+)\)/gi,
+          /\(name:"([^"]+)" set:([a-z\d]{2,8})(?: cn:([a-z\d.*\/-]+))?\)/gi,
         ),
       ];
       identifierCount += identifiers.length;
@@ -347,10 +381,10 @@ test("splits batched search requests before Scryfall's query-length limit", asyn
           object: "list",
           data: identifiers.map(([, name, set, collector_number]) => ({
             object: "card",
-            id: `${set}-${collector_number}`,
+            id: `${set}-${collector_number || name}`,
             name,
             set,
-            collector_number,
+            collector_number: collector_number || "1",
           })),
           not_found: [],
         },

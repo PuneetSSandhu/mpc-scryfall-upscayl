@@ -14,8 +14,8 @@
     >
     <title>Scryfall Card Library</title>
     <link rel="icon" href="./favicon.svg" type="image/svg+xml">
-    <link rel="stylesheet" href="./styles.css?v=5">
-    <script type="module" src="./app.js?v=27"></script>
+    <link rel="stylesheet" href="./styles.css?v=6">
+    <script type="module" src="./app.js?v=30"></script>
   </head>
   <body>
     <div class="page-shell">
@@ -112,8 +112,10 @@
             <code>s:mh3 t:creature</code> returns Scryfall’s first match.
             Use each result’s Printing dropdown to switch editions; the list is
             fetched from Scryfall only when opened and cached for this page session.
-            Exact set-and-collector searches are combined into browser-safe
-            Scryfall requests; image files themselves load only when displayed.
+            Set-and-collector and name-and-set deck searches are combined into
+            browser-safe Scryfall requests; searches respect Scryfall's request
+            interval and show progress while loading. Image files themselves
+            load only when displayed.
             Your list is saved locally in this browser, and successful card
             data is cached here for 24 hours.
             Enable stamp removal to choose oval stamps, triangle stamps, or both. It applies the
@@ -128,9 +130,19 @@
               <p class="eyebrow">Search results</p>
               <h2 id="results-heading">Cards</h2>
             </div>
-            <p id="status" class="status" role="status" aria-live="polite">
-              Enter one or more searches to get started.
-            </p>
+            <div class="status-group">
+              <p id="status" class="status" role="status" aria-live="polite">
+                Enter one or more searches to get started.
+              </p>
+              <progress
+                id="search-progress"
+                class="search-progress"
+                max="100"
+                value="0"
+                aria-label="Search progress"
+                hidden
+              ></progress>
+            </div>
           </div>
 
           <div id="results" class="results-grid" aria-live="polite">

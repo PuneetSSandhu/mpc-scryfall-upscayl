@@ -1,9 +1,10 @@
 const API_ROOT = "https://api.scryfall.com";
-const MAX_RATE_LIMIT_RETRIES = 3;
-const MIN_RETRY_DELAY_MS = 10000;
-const INITIAL_RETRY_DELAY_MS = 10000;
-const MAX_RETRY_DELAY_MS = 40000;
-const MAX_FETCH_RETRIES = 2;
+const MIN_RATE_LIMIT_RETRY_DELAY_MS = 30000;
+const INITIAL_RATE_LIMIT_RETRY_DELAY_MS = 30000;
+const MAX_RATE_LIMIT_RETRY_DELAY_MS = 300000;
+const INITIAL_FETCH_RETRY_DELAY_MS = 30000;
+const MAX_FETCH_RETRY_DELAY_MS = 120000;
+const MAX_FETCH_RETRIES = 3;
 const MAX_BATCH_QUERY_LENGTH = 900;
 const CARD_CACHE_INDEX_STORAGE_KEY = "mpc-scryfall-card-cache-index-v1";
 const CARD_CACHE_ENTRY_STORAGE_PREFIX = "mpc-scryfall-card-cache-entry-v1:";
@@ -13,19 +14,10 @@ const printingsCache = new Map();
 
 export { CARD_CACHE_TTL_MS };
 
-export class ScryfallRateLimitError extends Error {
-  constructor() {
-    super(
-      `Scryfall continued rate limiting this search after ${MAX_RATE_LIMIT_RETRIES} retries.`,
-    );
-    this.name = "ScryfallRateLimitError";
-  }
-}
-
 export class ScryfallFetchError extends Error {
   constructor() {
     super(
-      "The browser could not read Scryfall's response. This may be a temporary network, CORS, or API throttling issue.",
+      "The browser could not read Scryfall's response. This may be a network/CORS problem or a rate-limit response whose status the browser hid.",
     );
     this.name = "ScryfallFetchError";
   }
@@ -36,18 +28,18 @@ function getRetryDelay(response, retryNumber) {
   if (retryAfter) {
     const seconds = Number(retryAfter);
     if (Number.isFinite(seconds)) {
-      return Math.max(MIN_RETRY_DELAY_MS, seconds * 1000);
+      return Math.max(MIN_RATE_LIMIT_RETRY_DELAY_MS, seconds * 1000);
     }
 
     const retryAt = Date.parse(retryAfter);
     if (Number.isFinite(retryAt)) {
-      return Math.max(MIN_RETRY_DELAY_MS, retryAt - Date.now());
+      return Math.max(MIN_RATE_LIMIT_RETRY_DELAY_MS, retryAt - Date.now());
     }
   }
 
   return Math.min(
-    INITIAL_RETRY_DELAY_MS * 2 ** (retryNumber - 1),
-    MAX_RETRY_DELAY_MS,
+    INITIAL_RATE_LIMIT_RETRY_DELAY_MS * 2 ** Math.min(retryNumber - 1, 10),
+    MAX_RATE_LIMIT_RETRY_DELAY_MS,
   );
 }
 
@@ -110,7 +102,10 @@ async function fetchScryfallJson(
       }
 
       fetchRetryNumber += 1;
-      const delayMs = INITIAL_RETRY_DELAY_MS * 2 ** (fetchRetryNumber - 1);
+      const delayMs = Math.min(
+        INITIAL_FETCH_RETRY_DELAY_MS * 2 ** (fetchRetryNumber - 1),
+        MAX_FETCH_RETRY_DELAY_MS,
+      );
       onRetry({
         reason: "network",
         retryNumber: fetchRetryNumber,
@@ -121,17 +116,13 @@ async function fetchScryfallJson(
       continue;
     }
 
+    fetchRetryNumber = 0;
     if (response.status === 429) {
-      if (retryNumber >= MAX_RATE_LIMIT_RETRIES) {
-        throw new ScryfallRateLimitError();
-      }
-
       retryNumber += 1;
       const delayMs = getRetryDelay(response, retryNumber);
       onRetry({
         reason: "rate-limit",
         retryNumber,
-        maxRetries: MAX_RATE_LIMIT_RETRIES,
         delayMs,
       });
       await wait(delayMs, signal);
@@ -301,27 +292,33 @@ export async function fetchScryfallCard(
 
 function parseCollectionQuery(query) {
   const match = query.match(
-    /^(.*?)\s+set:([a-z\d]{2,8})\s+cn:([a-z\d.*\/\-\u2605]+)$/i,
+    /^(.*?)\s+set:([a-z\d]{2,8})(?:\s+cn:([a-z\d.*\/\-\u2605]+))?$/i,
   );
   const name = match?.[1]?.trim();
-  if (!match || !name || /[:"]/.test(name)) return null;
+  if (!match || !name || /[:"\\]/.test(name)) return null;
 
   const set = match[2].toLowerCase();
-  const collectorNumber = match[3];
+  const collectorNumber = match[3] || null;
   return {
     query,
     name,
     set,
     collectorNumber,
-    key: `${set}:${collectorNumber.toLowerCase()}`,
+    key: collectorNumber
+      ? `${set}:cn:${collectorNumber.toLowerCase()}`
+      : `${set}:name:${name.toLocaleLowerCase()}`,
   };
 }
 
 function makeBatchSearchQuery(entries) {
   return entries
     .map(({ name, set, collectorNumber }) => {
-      const searchableCollectorNumber = collectorNumber.replace(/★+$/u, "");
-      return `(name:"${name}" set:${set} cn:${searchableCollectorNumber})`;
+      const parts = [`name:"${name}"`, `set:${set}`];
+      if (collectorNumber) {
+        const searchableCollectorNumber = collectorNumber.replace(/★+$/u, "");
+        parts.push(`cn:${searchableCollectorNumber}`);
+      }
+      return `(${parts.join(" ")})`;
     })
     .join(" or ");
 }
@@ -370,6 +367,7 @@ export async function fetchScryfallCardsBatch(
     storage,
     now = Date.now,
     beforeFetch = async () => {},
+    onProgress = () => {},
   } = options;
   const cards = new Map();
   const errors = new Map();
@@ -392,6 +390,10 @@ export async function fetchScryfallCardsBatch(
     } else {
       uncachedQueries.push(entry);
     }
+  }
+  let completedQueries = cards.size;
+  if (completedQueries > 0) {
+    onProgress({ completedQueries, totalQueries: parsedQueries.length });
   }
 
   const batches = splitPrintingQueries(uncachedQueries);
@@ -420,11 +422,15 @@ export async function fetchScryfallCardsBatch(
           ) {
             throw new Error("Scryfall returned an invalid card in the search list.");
           }
-          const key =
-            `${card.set.toLowerCase()}:${card.collector_number.toLowerCase()}`;
-          const matchingCards = cardsByPrinting.get(key) || [];
-          matchingCards.push(card);
-          cardsByPrinting.set(key, matchingCards);
+          const keys = [
+            `${card.set.toLowerCase()}:cn:${card.collector_number.toLowerCase()}`,
+            `${card.set.toLowerCase()}:name:${card.name.toLocaleLowerCase()}`,
+          ];
+          for (const key of keys) {
+            const matchingCards = cardsByPrinting.get(key) || [];
+            matchingCards.push(card);
+            cardsByPrinting.set(key, matchingCards);
+          }
         }
 
         if (data.has_more) {
@@ -451,18 +457,19 @@ export async function fetchScryfallCardsBatch(
         cards.set(entry.query, card);
         writeCachedCard(entry.query, card, cacheStorage, now(), onCacheError);
       }
+      completedQueries += batch.length;
+      onProgress({ completedQueries, totalQueries: parsedQueries.length });
     } catch (error) {
       if (error.name === "AbortError") throw error;
       for (const entry of batch) errors.set(entry.query, error);
-      if (
-        error instanceof ScryfallRateLimitError ||
-        error instanceof ScryfallFetchError
-      ) {
+      if (error instanceof ScryfallFetchError) {
         for (const remainingBatch of batches.slice(batchIndex + 1)) {
           for (const entry of remainingBatch) errors.set(entry.query, error);
         }
         break;
       }
+      completedQueries += batch.length;
+      onProgress({ completedQueries, totalQueries: parsedQueries.length });
     }
   }
 
