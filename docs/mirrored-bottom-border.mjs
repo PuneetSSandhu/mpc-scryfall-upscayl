@@ -1,8 +1,33 @@
+function bottomBorderColor(imageData) {
+  const { width, height, data } = imageData;
+  if (!width || !height || !data) return [0, 0, 0];
+
+  const rowCount = Math.min(height, Math.max(4, Math.round(height * 0.02)));
+  const startX = Math.round(width * 0.1);
+  const endX = Math.max(startX + 1, width - startX);
+  const channels = [[], [], []];
+  for (let y = height - rowCount; y < height; y += 1) {
+    for (let x = startX; x < endX; x += 1) {
+      const offset = (y * width + x) * 4;
+      if (data[offset + 3] < 128) continue;
+      channels[0].push(data[offset]);
+      channels[1].push(data[offset + 1]);
+      channels[2].push(data[offset + 2]);
+    }
+  }
+  if (channels[0].length === 0) return [0, 0, 0];
+  return channels.map((values) => {
+    values.sort((left, right) => left - right);
+    return values[Math.floor(values.length / 2)];
+  });
+}
+
 export function extendMirroredBottomBorder(context, canvas, pad, imageData, boundaryByX) {
   if (!boundaryByX) return;
 
   const { width, height } = canvas;
   const cardBottom = pad + imageData.height - 1;
+  const fillColor = bottomBorderColor(imageData);
   const image = context.getImageData(0, 0, width, height);
   const result = context.createImageData(image);
   result.data.set(image.data);
@@ -30,9 +55,9 @@ export function extendMirroredBottomBorder(context, canvas, pad, imageData, boun
       if (!inSideBorder && !inBottomMargin) continue;
 
       const offset = (y * width + x) * 4;
-      result.data[offset] = 0;
-      result.data[offset + 1] = 0;
-      result.data[offset + 2] = 0;
+      result.data[offset] = fillColor[0];
+      result.data[offset + 1] = fillColor[1];
+      result.data[offset + 2] = fillColor[2];
       result.data[offset + 3] = 255;
     }
   }
