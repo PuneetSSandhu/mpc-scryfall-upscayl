@@ -815,7 +815,6 @@ async function reprocessPreparedImage({
     nextCurveMode,
     nextStampMode,
   );
-  const container = article.parentElement;
   const imageName = face.name || card.name;
   const wasSelected = article.dataset.selected === "true";
 
@@ -843,6 +842,7 @@ async function reprocessPreparedImage({
     if (signal.aborted) {
       throw new DOMException("Image processing cancelled.", "AbortError");
     }
+    const replacementContainer = document.createDocumentFragment();
     const replacement = appendPreparedImage(
       card,
       query,
@@ -850,7 +850,7 @@ async function reprocessPreparedImage({
       faceIndex,
       faceCount,
       blob,
-      container,
+      replacementContainer,
       preparedKey,
       {
         stampOptions,
@@ -858,9 +858,9 @@ async function reprocessPreparedImage({
         curveEnabled,
         stampMode: nextStampMode,
         stampRemoved,
-        insertBefore: article,
       },
     );
+    article.replaceWith(replacement);
     removePreparedArticle(article);
     if (wasSelected) {
       replacement.querySelector(".selection-button").applySelection(true);

@@ -360,6 +360,14 @@ textarea::placeholder {
   color: #ffe8e9;
 }
 
+#cancel-button {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 10;
+  box-shadow: 0 10px 30px rgb(0 0 0 / 35%);
+}
+
 .file-button {
   user-select: none;
 }
@@ -933,6 +941,11 @@ code {
 
   .action-spacer {
     display: none;
+  }
+
+  #cancel-button {
+    right: 14px;
+    bottom: 14px;
   }
 
   .list-actions > * {
