@@ -123,6 +123,9 @@ function updateQueryCount() {
   queryInput.disabled = activeController !== null;
   importInput.disabled = activeController !== null;
   results.classList.toggle("is-busy", activeController !== null);
+  for (const select of results.querySelectorAll(".printing-select")) {
+    select.disabled = activeController !== null;
+  }
 }
 
 function setStatus(message, kind = "info") {
