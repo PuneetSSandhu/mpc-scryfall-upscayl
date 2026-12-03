@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  isSecretLairCard,
   securityStampKind,
   supportsSecurityStampRemoval,
 } from "../docs/security-stamp.mjs";
@@ -57,11 +58,20 @@ test("infers stamp shape for rare, mythic, and Secret Lair cards", () => {
   const rare = { rarity: "rare", frame: "2015" };
   const mythic = { rarity: "mythic", frame: "2015" };
   const secretLair = { rarity: "common", set: "sld", frame: "2015" };
+  const secretLairPromo = {
+    rarity: "common",
+    set: "slp",
+    set_name: "Secret Lair Promo",
+    frame: "2015",
+  };
   assert.equal(securityStampKind(rare), "oval");
   assert.equal(securityStampKind(mythic), "oval");
   assert.equal(securityStampKind(secretLair), "triangle");
   assert.equal(supportsSecurityStampRemoval(rare), true);
   assert.equal(supportsSecurityStampRemoval(mythic), true);
   assert.equal(supportsSecurityStampRemoval(secretLair), true);
+  assert.equal(isSecretLairCard(secretLairPromo), true);
+  assert.equal(securityStampKind(secretLairPromo), "triangle");
+  assert.equal(supportsSecurityStampRemoval(secretLairPromo), true);
   assert.equal(supportsSecurityStampRemoval(mythic, 1), false);
 });

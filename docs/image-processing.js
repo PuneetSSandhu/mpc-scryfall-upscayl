@@ -2,9 +2,10 @@ import { extendCardCorners } from "./corner-extension.mjs?v=4";
 import { extendMirroredBottomBorder } from "./mirrored-bottom-border.mjs?v=6";
 import { detectBottomCurve } from "./bottom-curve-detector.mjs?v=5";
 import {
+  isSecretLairCard,
   securityStampKind,
   supportsSecurityStampRemoval,
-} from "./security-stamp.mjs?v=6";
+} from "./security-stamp.mjs?v=7";
 
 const PADDING = 40;
 const SCALE = 2;
@@ -229,9 +230,13 @@ export async function extendAndUpscale(
     const stampColor = borderColor(original);
     const solidColor = solidEdgeColor(original);
     const paddingColor = solidColor || stampColor;
-    const isBorderless = card.border_color === "borderless" && !solidColor;
+    const isFullArtLayout =
+      card.border_color === "borderless" ||
+      card.full_art === true ||
+      isSecretLairCard(card);
+    const isMirrored = isFullArtLayout && !solidColor;
     const flattened = extendCardCorners(original);
-    const padded = isBorderless
+    const padded = isMirrored
       ? mirrorPad(flattened, PADDING, curveMode)
       : standardPad(flattened, PADDING, paddingColor);
     padded.stampRemoved = removeSecurityStamp(

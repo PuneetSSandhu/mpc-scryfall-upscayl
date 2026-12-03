@@ -2,8 +2,11 @@
 
 import {
   extendAndUpscale,
-} from "./image-processing.js?v=54";
-import { supportsSecurityStampRemoval } from "./security-stamp.mjs?v=6";
+} from "./image-processing.js?v=55";
+import {
+  isSecretLairCard,
+  supportsSecurityStampRemoval,
+} from "./security-stamp.mjs?v=7";
 import {
   preparedFaceGroupKey,
   preparedImageKey,
@@ -667,7 +670,11 @@ function appendPreparedImage(
   footer.className = "card-result-footer";
   appendText(footer, "span", "artist-credit", artistCredit);
   const options = [];
-  if (card.border_color === "borderless") {
+  if (
+    card.border_color === "borderless" ||
+    card.full_art === true ||
+    isSecretLairCard(card)
+  ) {
     options.push(makePreparedOptionToggle(
       "Extend bottom curve",
       "curve",
@@ -1100,7 +1107,7 @@ function processImageInBrowser(
   }
 
   return new Promise((resolve, reject) => {
-    const worker = new Worker(new URL("./image-worker.js?v=54", import.meta.url), {
+    const worker = new Worker(new URL("./image-worker.js?v=55", import.meta.url), {
       type: "module",
     });
     let settled = false;

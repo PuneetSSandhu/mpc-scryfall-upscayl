@@ -1,4 +1,4 @@
-import { extendAndUpscale } from "./image-processing.js?v=54";
+import { extendAndUpscale } from "./image-processing.js?v=55";
 
 self.addEventListener("message", async (event) => {
   try {
