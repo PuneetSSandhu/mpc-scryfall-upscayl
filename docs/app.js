@@ -2,7 +2,7 @@
 
 import {
   extendAndUpscale,
-} from "./image-processing.js?v=56";
+} from "./image-processing.js?v=57";
 import {
   isSecretLairCard,
   supportsSecurityStampRemoval,
@@ -1107,7 +1107,7 @@ function processImageInBrowser(
   }
 
   return new Promise((resolve, reject) => {
-    const worker = new Worker(new URL("./image-worker.js?v=56", import.meta.url), {
+    const worker = new Worker(new URL("./image-worker.js?v=57", import.meta.url), {
       type: "module",
     });
     let settled = false;

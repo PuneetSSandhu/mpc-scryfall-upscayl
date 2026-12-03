@@ -1,5 +1,5 @@
 import { extendCardCorners } from "./corner-extension.mjs?v=4";
-import { extendMirroredBottomBorder } from "./mirrored-bottom-border.mjs?v=7";
+import { extendMirroredBottomBorder } from "./mirrored-bottom-border.mjs?v=8";
 import { detectBottomCurve } from "./bottom-curve-detector.mjs?v=5";
 import {
   isSecretLairCard,

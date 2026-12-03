@@ -37,28 +37,46 @@ export function extendMirroredBottomBorder(context, canvas, pad, imageData, boun
   const triangleHeight = pad * 4;
   const triangleRise = triangleHeight - 1;
   const triangleRun = Math.max(1, pad - 1);
+  const subpixelSamples = 4;
+
+  const sideBorderCoverage = (x, y) => {
+    let covered = 0;
+    for (let sampleY = 0; sampleY < subpixelSamples; sampleY += 1) {
+      const subpixelY = y + (sampleY + 0.5) / subpixelSamples;
+      for (let sampleX = 0; sampleX < subpixelSamples; sampleX += 1) {
+        const subpixelX = x + (sampleX + 0.5) / subpixelSamples;
+        const sideDistance = subpixelX < pad
+          ? subpixelX
+          : subpixelX >= width - pad
+            ? width - subpixelX
+            : -1;
+        if (sideDistance < 0) continue;
+
+        const curveProgress = Math.min(1, sideDistance / triangleRun);
+        const curveY =
+          sideBorderStartY - triangleHeight + 1 +
+          triangleRise * curveProgress * curveProgress;
+        if (subpixelY >= curveY) covered += 1;
+      }
+    }
+    return covered / (subpixelSamples * subpixelSamples);
+  };
 
   for (let y = Math.max(0, sideBorderStartY - triangleHeight); y < height; y += 1) {
     for (let x = 0; x < width; x += 1) {
-      const sideDistance = x < pad
-        ? x
-        : x >= width - pad ? width - 1 - x : -1;
-      const curveProgress = sideDistance < 0 ? 0 : sideDistance / triangleRun;
-      const curvedRise = triangleRise * curveProgress * curveProgress;
-      const inSideBorder = sideDistance >= 0 &&
-        y >= Math.min(
-          sideBorderStartY,
-          sideBorderStartY - triangleHeight + 1 +
-            Math.ceil(curvedRise),
-        );
       const inBottomMargin = y > cardBottom;
-      if (!inSideBorder && !inBottomMargin) continue;
+      if (!inBottomMargin && x >= pad && x < width - pad) continue;
+      const coverage = inBottomMargin ? 1 : sideBorderCoverage(x, y);
+      if (coverage === 0) continue;
 
       const offset = (y * width + x) * 4;
-      result.data[offset] = fillColor[0];
-      result.data[offset + 1] = fillColor[1];
-      result.data[offset + 2] = fillColor[2];
-      result.data[offset + 3] = 255;
+      for (let channel = 0; channel < 3; channel += 1) {
+        result.data[offset + channel] =
+          result.data[offset + channel] * (1 - coverage) +
+          fillColor[channel] * coverage;
+      }
+      result.data[offset + 3] =
+        result.data[offset + 3] * (1 - coverage) + 255 * coverage;
     }
   }
 
