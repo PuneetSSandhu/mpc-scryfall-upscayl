@@ -13,11 +13,12 @@ export function securityStampKind(card) {
   return null;
 }
 
-export function supportsSecurityStampRemoval(card) {
+export function supportsSecurityStampRemoval(card, faceIndex = 0) {
   const stamp = securityStampKind(card);
   return Boolean(
+    faceIndex === 0 &&
     stamp &&
       card.frame === "2015" &&
-      !card.card_faces?.some((face) => Object.hasOwn(face, "loyalty")),
+      !Object.hasOwn(card.card_faces?.[faceIndex] || {}, "loyalty"),
   );
 }

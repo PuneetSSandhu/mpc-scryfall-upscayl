@@ -4,7 +4,7 @@ import { detectBottomCurve } from "./bottom-curve-detector.mjs?v=5";
 import {
   securityStampKind,
   supportsSecurityStampRemoval,
-} from "./security-stamp.mjs?v=4";
+} from "./security-stamp.mjs?v=6";
 
 const PADDING = 40;
 const SCALE = 2;
@@ -135,10 +135,17 @@ function standardPad(imageData, pad, color) {
   return canvas;
 }
 
-function removeSecurityStamp(canvas, card, color, stampOptions, stampMode) {
+function removeSecurityStamp(
+  canvas,
+  card,
+  color,
+  stampOptions,
+  stampMode,
+  faceIndex,
+) {
   const stamp = securityStampKind(card);
   if (
-    !supportsSecurityStampRemoval(card) ||
+    !supportsSecurityStampRemoval(card, faceIndex) ||
     stampMode === "off" ||
     (stampMode === "auto" && (
       !stampOptions.enabled ||
@@ -205,6 +212,7 @@ export async function extendAndUpscale(
     stampOptions = { enabled: false, oval: false, triangle: false },
     curveMode = "auto",
     stampMode = "auto",
+    faceIndex = 0,
   } = {},
 ) {
   const response = await fetch(imageUrl, { mode: "cors", signal });
@@ -232,6 +240,7 @@ export async function extendAndUpscale(
       stampColor,
       stampOptions,
       stampMode,
+      faceIndex,
     );
     sourceCanvas.width = 0;
     sourceCanvas.height = 0;

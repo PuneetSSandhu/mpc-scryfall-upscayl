@@ -6,6 +6,7 @@ const INITIAL_FETCH_RETRY_DELAY_MS = 30000;
 const MAX_FETCH_RETRY_DELAY_MS = 120000;
 const MAX_FETCH_RETRIES = 3;
 const MAX_BATCH_QUERY_LENGTH = 900;
+const MAX_BATCH_CONDITION_COUNT = 20;
 const CARD_CACHE_INDEX_STORAGE_KEY = "mpc-scryfall-card-cache-index-v1";
 const CARD_CACHE_ENTRY_STORAGE_PREFIX = "mpc-scryfall-card-cache-entry-v1:";
 const CARD_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
@@ -337,7 +338,10 @@ function splitPrintingQueries(entries) {
     const candidate = [...batch, entry];
     if (
       batch.length > 0 &&
-      makeBatchSearchQuery(candidate).length > MAX_BATCH_QUERY_LENGTH
+      (
+        candidate.length > MAX_BATCH_CONDITION_COUNT ||
+        makeBatchSearchQuery(candidate).length > MAX_BATCH_QUERY_LENGTH
+      )
     ) {
       batches.push(batch);
       batch = [entry];

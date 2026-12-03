@@ -356,13 +356,14 @@ test("batches set-specific lookups and caches returned card objects", async () =
   assert.equal(cachedResult.cards.size, 3);
 });
 
-test("splits batched search requests before Scryfall's query-length limit", async () => {
+test("splits batched requests before Scryfall's length and condition limits", async () => {
   const queries = Array.from({ length: 76 }, (_, index) =>
     index % 2 === 0
       ? `Test Card ${index + 1} set:tst`
       : `Test Card ${index + 1} set:tst cn:${index + 1}`,
   );
   const queryLengths = [];
+  const queryConditionCounts = [];
   let identifierCount = 0;
   const result = await fetchScryfallCardsBatch(queries, undefined, {
     fetchImpl: async (url, options) => {
@@ -375,6 +376,7 @@ test("splits batched search requests before Scryfall's query-length limit", asyn
           /\(name:"([^"]+)" set:([a-z\d]{2,8})(?: cn:([a-z\d.*\/-]+))?\)/gi,
         ),
       ];
+      queryConditionCounts.push(identifiers.length);
       identifierCount += identifiers.length;
       return response(
         {
@@ -395,6 +397,7 @@ test("splits batched search requests before Scryfall's query-length limit", asyn
 
   assert.ok(queryLengths.length > 1);
   assert.ok(queryLengths.every((length) => length <= 900));
+  assert.ok(queryConditionCounts.every((count) => count <= 20));
   assert.equal(identifierCount, 76);
   assert.equal(result.cards.size, 76);
 });

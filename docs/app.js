@@ -2,8 +2,8 @@
 
 import {
   extendAndUpscale,
-} from "./image-processing.js?v=52";
-import { supportsSecurityStampRemoval } from "./security-stamp.mjs?v=4";
+} from "./image-processing.js?v=54";
+import { supportsSecurityStampRemoval } from "./security-stamp.mjs?v=6";
 import {
   preparedFaceGroupKey,
   preparedImageKey,
@@ -19,7 +19,7 @@ import {
   fetchScryfallPrintings,
   getBatchablePrintingQueries,
   ScryfallFetchError,
-} from "./scryfall-client.mjs?v=11";
+} from "./scryfall-client.mjs?v=12";
 
 const STORAGE_KEY = "mpc-scryfall-library-searches-v1";
 const RATE_LIMIT_DELAY_MS = 750;
@@ -182,12 +182,13 @@ function faceSideName(faceIndex) {
 
 function cardFaces(card) {
   if (Array.isArray(card.card_faces) && card.layout !== "split") {
-    return card.card_faces
+    const imageFaces = card.card_faces
       .map((face, index) => ({
         face,
         label: card.card_faces.length > 1 ? faceSideName(index) : "",
       }))
       .filter(({ face }) => face.image_uris?.png || face.image_uris?.large);
+    if (imageFaces.length > 0) return imageFaces;
   }
 
   return card.image_uris?.png || card.image_uris?.large
@@ -511,6 +512,36 @@ function removePreparedPrinting(cardId) {
   return removed;
 }
 
+function reconcilePreparedResults(queries) {
+  const activeQueries = new Set(queries);
+  const activeCardIds = new Set(foundCards.map(({ card }) => card.id));
+  const articles = [...preparedResults.querySelectorAll(".card-result")];
+  let removed = 0;
+  for (const article of articles) {
+    if (
+      activeQueries.has(article.dataset.preparedQuery) ||
+      activeCardIds.has(article.dataset.preparedCardId)
+    ) {
+      continue;
+    }
+    removePreparedArticle(article);
+    removed += 1;
+  }
+
+  for (const group of preparedResults.querySelectorAll(".double-face-card")) {
+    if (group.querySelector(".card-result")) continue;
+    group.remove();
+  }
+  if (removed === 0) return 0;
+
+  preparedSection.hidden = preparedResults.childElementCount === 0;
+  preparedStatus.textContent =
+    `Removed ${removed} prepared ${removed === 1 ? "image" : "images"} ` +
+    "that are no longer in the search list.";
+  updateSelectionControls();
+  return removed;
+}
+
 function safeFileName(value) {
   return value
     .replace(/[<>:"/\\|?*\u0000-\u001f]/g, "-")
@@ -578,6 +609,7 @@ function appendPreparedImage(
   const article = document.createElement("article");
   article.className = "card-result";
   article.dataset.preparedCardId = card.id;
+  article.dataset.preparedQuery = query;
   article.dataset.preparedImageKey = preparedKey;
   article.dataset.curveMode = curveMode;
   article.dataset.curveEnabled = String(curveEnabled);
@@ -653,7 +685,7 @@ function appendPreparedImage(
       }),
     ));
   }
-  if (supportsSecurityStampRemoval(card)) {
+  if (supportsSecurityStampRemoval(card, faceIndex)) {
     options.push(makePreparedOptionToggle(
       "Remove security stamp",
       "stamp",
@@ -799,6 +831,7 @@ async function reprocessPreparedImage({
       stampOptions,
       nextCurveMode,
       nextStampMode,
+      faceIndex,
     );
     if (signal.aborted) {
       throw new DOMException("Image processing cancelled.", "AbortError");
@@ -1050,6 +1083,7 @@ function processImageInBrowser(
   stampOptions,
   curveMode = "auto",
   stampMode = "auto",
+  faceIndex = 0,
 ) {
   if (typeof Worker !== "function" || typeof OffscreenCanvas !== "function") {
     return extendAndUpscale(imageUrl, card, {
@@ -1057,6 +1091,7 @@ function processImageInBrowser(
       stampOptions,
       curveMode,
       stampMode,
+      faceIndex,
     }).then(async (canvas) => ({
       blob: await canvasToBlob(canvas),
       curveEnabled: canvas.curveEnabled,
@@ -1065,7 +1100,7 @@ function processImageInBrowser(
   }
 
   return new Promise((resolve, reject) => {
-    const worker = new Worker(new URL("./image-worker.js?v=52", import.meta.url), {
+    const worker = new Worker(new URL("./image-worker.js?v=54", import.meta.url), {
       type: "module",
     });
     let settled = false;
@@ -1113,6 +1148,7 @@ function processImageInBrowser(
         stampOptions,
         curveMode,
         stampMode,
+        faceIndex,
       });
     }
   });
@@ -1224,6 +1260,7 @@ async function prepareAllImages() {
         stampOptions,
         curveMode,
         stampMode,
+        faceIndex,
       );
       if (signal.aborted) break;
       appendPreparedImage(
@@ -1298,6 +1335,7 @@ async function searchCards() {
   if (activeController) return;
   const sanitized = sanitizeSearchText(queryInput.value);
   if (sanitized.type === "deck-list" && sanitized.queries.length === 0) {
+    reconcilePreparedResults([]);
     setStatus(
       `No usable deck rows found. Use rows like 1x Card Name (SET) with an optional collector number.${sanitized.skippedLines.length ? ` ${sanitized.skippedLines.length} line(s) were skipped.` : ""}`,
       "error",
@@ -1311,6 +1349,7 @@ async function searchCards() {
     saveSearches();
   }
   if (queries.length === 0) {
+    reconcilePreparedResults([]);
     setStatus("Enter at least one card name or Scryfall search.", "error");
     return;
   }
@@ -1344,6 +1383,7 @@ async function searchCards() {
   );
 
   if (isResuming && remainingQueries.length === 0) {
+    reconcilePreparedResults(queries);
     const kind = sanitized.skippedLines?.length
       ? "error"
       : sanitized.setOnlyCount
@@ -1522,6 +1562,7 @@ async function searchCards() {
     );
   }
   if (found === 0 && failed === 0) appendEmptyState();
+  reconcilePreparedResults(queries);
 }
 
 function invalidateSearchResults() {
@@ -1529,7 +1570,9 @@ function invalidateSearchResults() {
   cachedSearchKey = null;
   results.replaceChildren();
   appendEmptyState();
-  setStatus("Search list changed. Search again to refresh the results. Existing prepared images were kept.");
+  setStatus(
+    "Search list changed. Search again to refresh the results and prepared images.",
+  );
 }
 
 function exportSearches() {

@@ -41,6 +41,16 @@ test("rejects unsupported stamp and frame combinations", () => {
     full_art: false,
     card_faces: [{ loyalty: "4" }],
   }), false);
+  assert.equal(supportsSecurityStampRemoval({
+    rarity: "mythic",
+    frame: "2015",
+    card_faces: [{}, { loyalty: "2" }],
+  }, 0), true);
+  assert.equal(supportsSecurityStampRemoval({
+    rarity: "mythic",
+    frame: "2015",
+    card_faces: [{}, { loyalty: "2" }],
+  }, 1), false);
 });
 
 test("infers stamp shape for rare, mythic, and Secret Lair cards", () => {
@@ -53,4 +63,5 @@ test("infers stamp shape for rare, mythic, and Secret Lair cards", () => {
   assert.equal(supportsSecurityStampRemoval(rare), true);
   assert.equal(supportsSecurityStampRemoval(mythic), true);
   assert.equal(supportsSecurityStampRemoval(secretLair), true);
+  assert.equal(supportsSecurityStampRemoval(mythic, 1), false);
 });
