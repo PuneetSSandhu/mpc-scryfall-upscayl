@@ -7,46 +7,80 @@
       name="description"
       content="Search Scryfall and keep a local list of Magic: The Gathering cards."
     >
-    <meta name="theme-color" content="#11151d">
+    <meta name="theme-color" content="#0b1017">
     <meta
       http-equiv="Content-Security-Policy"
       content="default-src 'self'; connect-src 'self' https://api.scryfall.com https://cards.scryfall.io; img-src 'self' https://cards.scryfall.io blob:; style-src 'self'; script-src 'self'; worker-src 'self'; base-uri 'self'; object-src 'none'"
     >
-    <title>Scryfall Card Library</title>
+    <title>MPC Scryfall Prep</title>
     <link rel="icon" href="./favicon.svg" type="image/svg+xml">
-    <link rel="stylesheet" href="./styles.css?v=14">
+    <link rel="stylesheet" href="./styles.css?v=15">
     <script type="module" src="./app.js?v=76"></script>
   </head>
   <body>
     <div class="page-shell">
       <header class="site-header">
-        <a class="brand" href="./" aria-label="Scryfall Card Library home">
+        <a class="brand" href="./" aria-label="MPC Scryfall Prep home">
           <span class="brand-mark" aria-hidden="true">M</span>
-          <span>MPC Scryfall Library</span>
+          <span>
+            <strong>MPC Scryfall Prep</strong>
+            <small>Browser-based print workflow</small>
+          </span>
         </a>
-        <a
-          class="header-link"
-          href="https://scryfall.com"
-          target="_blank"
-          rel="noopener noreferrer"
-        >Scryfall ↗</a>
+        <nav class="header-nav" aria-label="Primary navigation">
+          <a class="header-link" href="#search-panel">Search</a>
+          <a class="header-link" href="#prepared-section">Prepare</a>
+          <a
+            class="header-link header-link-accent"
+            href="https://scryfall.com"
+            target="_blank"
+            rel="noopener noreferrer"
+          >Scryfall ↗</a>
+        </nav>
       </header>
 
       <main>
         <section class="intro">
-          <p class="eyebrow">A browser-only card catalog</p>
-          <h1>Find your next cards.</h1>
-          <p class="intro-copy">
-            Search by card name or Scryfall syntax, keep a list in this browser,
-            and open the original card scans on Scryfall.
-          </p>
-          <p class="notice">
-            Original Scryfall scans are displayed untouched. Extended and
-            upscaled outputs retain copyright notices; optional security-stamp removal is available.
-          </p>
+          <div class="intro-copy-block">
+            <p class="eyebrow">Scryfall to MakePlayingCards, simplified</p>
+            <h1>Build a print-ready card list.</h1>
+            <p class="intro-copy">
+              Find exact Magic printings, add production bleed, and export
+              high-resolution PNGs without uploading your list to a server.
+            </p>
+            <div class="hero-badges" aria-label="Application features">
+              <span>No backend</span>
+              <span>2× output</span>
+              <span>Smart bleed</span>
+              <span>MPC-sized workflow</span>
+            </div>
+          </div>
+          <div class="workflow" aria-label="Card preparation workflow">
+            <div class="workflow-step">
+              <span class="step-number">01</span>
+              <div>
+                <strong>Search</strong>
+                <p>Paste a decklist or Scryfall query.</p>
+              </div>
+            </div>
+            <div class="workflow-step">
+              <span class="step-number">02</span>
+              <div>
+                <strong>Prepare</strong>
+                <p>Extend edges and upscale locally.</p>
+              </div>
+            </div>
+            <div class="workflow-step">
+              <span class="step-number">03</span>
+              <div>
+                <strong>Export</strong>
+                <p>Download PNGs for MPC upload.</p>
+              </div>
+            </div>
+          </div>
         </section>
 
-        <section class="list-panel panel" aria-labelledby="list-heading">
+        <section id="search-panel" class="list-panel panel" aria-labelledby="list-heading">
           <div class="panel-heading">
             <div>
               <p class="eyebrow">Your collection</p>
@@ -101,28 +135,12 @@
           </div>
 
           <p class="help-text">
-            Import a plain-text deck export from Moxfield, Archidekt, or similar
-            services with set codes. Collector numbers identify exact printings
-            when available; without one, the matching card from that set is used,
-            so verify its printing in the results. Repeated copies are collapsed.
-            Paste a deck export and press Search to normalize it too; blank and
-            duplicate lines are removed, and unrecognized rows are skipped.
-            Existing card-search text files still work.
-            Plain names use exact matching. Search syntax such as
-            <code>s:mh3 t:creature</code> returns Scryfall’s first match.
-            Use each result’s Printing dropdown to switch editions; the list is
-            fetched from Scryfall only when opened and cached for this page session.
-            Set-and-collector and name-and-set deck searches are combined into
-            browser-safe Scryfall requests; searches respect Scryfall's request
-            interval and show progress while loading. Image files themselves
-            load only when displayed.
-            Your list is saved locally in this browser, and successful card
-            data is cached here for 24 hours.
-            Enable stamp removal to choose oval stamps, triangle stamps, or both. It applies the
-            next time images are prepared. It targets Scryfall-identified stamps and infers them
-            for rare, mythic, and Secret Lair cards while retaining copyright notices. Use each
-            prepared image's Bottom curve and Security stamp switches to override those
-            settings for that image.
+            Import or paste an export from Moxfield, Archidekt, or another deck
+            service. Set codes narrow the printing; collector numbers select an
+            exact version. Duplicate copies are collapsed. You can also search
+            with Scryfall syntax, such as <code>s:mh3 t:creature</code>.
+            Printing lists load on demand, while searches and results stay in
+            this browser.
           </p>
         </section>
 
@@ -159,16 +177,23 @@
         <section id="prepared-section" class="results-section prepared-section" aria-labelledby="prepared-heading" hidden>
           <div class="results-heading">
             <div>
-              <p class="eyebrow">Local image processing</p>
+              <p class="eyebrow">MPC preparation</p>
               <h2 id="prepared-heading">Extended &amp; upscaled cards</h2>
             </div>
             <p id="prepared-status" class="status" role="status" aria-live="polite"></p>
           </div>
-          <p class="processing-note">
-            Images are processed in this browser. Bleed is added around the card and the result is resized to 2×;
-            original artwork and copyright notices are retained; the optional security-stamp toggle alters only the identified stamp.
-            Firefox and Safari do not allow websites to choose a save folder. In Firefox, enable “Always ask you where to save files” under Settings → General → Downloads. In Safari, set “File download location” to “Ask for each download” under Settings → General.
-          </p>
+          <div class="processing-notes">
+            <p>
+              <strong>Print-safe edges.</strong> Rounded corners are repaired
+              and the card receives 40 pixels of color-matched or mirrored bleed
+              before a 2× high-quality resize.
+            </p>
+            <p>
+              <strong>Original details retained.</strong> Copyright notices and
+              artist credits stay intact. Security-stamp removal is optional
+              and can be adjusted per face.
+            </p>
+          </div>
           <div class="prepared-actions">
             <span id="selection-count" class="selection-count" aria-live="polite">0 selected</span>
             <button
