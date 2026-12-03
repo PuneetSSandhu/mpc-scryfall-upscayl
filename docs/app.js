@@ -823,7 +823,6 @@ async function reprocessPreparedImage({
 
   activeController = new AbortController();
   const { signal } = activeController;
-  cancelButton.hidden = false;
   curveModeOverrides.set(autoKey, nextCurveMode);
   stampModeOverrides.set(autoKey, nextStampMode);
   preparedStatus.textContent = `Updating image options for ${imageName}…`;
@@ -895,7 +894,6 @@ async function reprocessPreparedImage({
     }
   } finally {
     activeController = null;
-    cancelButton.hidden = true;
     updateSelectionControls();
     updateQueryCount();
   }
