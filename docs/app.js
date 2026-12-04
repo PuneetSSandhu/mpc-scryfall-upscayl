@@ -281,6 +281,43 @@ function applyPrintingSelection(card, query, article, select) {
   );
 }
 
+function removeCardResult(card, query, article) {
+  if (activeController) {
+    setStatus("Wait for the current search to finish before removing a card.", "info");
+    return;
+  }
+  const lines = queryInput.value.split(/\r?\n/);
+  const lineIndex = lines.findIndex(
+    (line) => line.trim().toLocaleLowerCase() === query.toLocaleLowerCase(),
+  );
+  if (lineIndex < 0) {
+    setStatus("Could not find the matching search-list entry.", "error");
+    return;
+  }
+  lines.splice(lineIndex, 1);
+  queryInput.value = lines.join("\n");
+  foundCards = foundCards.filter((result) => result.query !== query);
+  saveSearches();
+  cachedSearchKey = JSON.stringify(getQueries());
+  article.remove();
+  removePreparedPrinting(card.id);
+  reconcilePreparedResults(getQueries());
+  if (foundCards.length === 0 && results.childElementCount === 0) appendEmptyState();
+  updateQueryCount();
+  setStatus(`Removed ${card.name || query} from the search list.`, "success");
+}
+
+function makeRemoveButton(card, query, article) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "card-remove-button";
+  button.textContent = "×";
+  button.title = "Remove card";
+  button.setAttribute("aria-label", `Remove ${card.name || query} from the search list`);
+  button.addEventListener("click", () => removeCardResult(card, query, article));
+  return button;
+}
+
 function makePrintingSelector(card, query, article) {
   const control = document.createElement("label");
   control.className = "printing-control";
@@ -388,6 +425,7 @@ function makeCardResult(card, query) {
     "",
     `${card.set_name || card.set?.toUpperCase() || "Unknown set"} · ${card.collector_number || "—"}`,
   );
+  header.append(makeRemoveButton(card, query, article));
   article.append(header);
   article.append(makePrintingSelector(card, query, article));
 

@@ -613,6 +613,29 @@ code {
   line-height: 1;
 }
 
+.card-remove-button {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  width: 34px;
+  min-height: 34px;
+  padding: 0;
+  font-size: 1.3rem;
+  line-height: 1;
+}
+
+.card-result-header .face-flip-button {
+  right: 50px;
+}
+
+.card-result-header h3 {
+  padding-right: 40px;
+}
+
+.card-result--double-face .card-result-header h3 {
+  padding-right: 84px;
+}
+
 .double-face-card > .face-flip-button {
   z-index: 2;
 }
@@ -621,9 +644,6 @@ code {
   border-color: var(--gold-dark);
 }
 
-.card-result--double-face .card-result-header h3 {
-  padding-right: 40px;
-}
 
 .card-result[data-selected="true"] {
   border-color: var(--gold);
