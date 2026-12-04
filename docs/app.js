@@ -126,6 +126,9 @@ function updateQueryCount() {
   for (const select of results.querySelectorAll(".printing-select")) {
     select.disabled = activeController !== null;
   }
+  for (const button of document.querySelectorAll(".card-remove-button")) {
+    button.disabled = activeController !== null;
+  }
 }
 
 function setStatus(message, kind = "info") {
@@ -281,41 +284,200 @@ function applyPrintingSelection(card, query, article, select) {
   );
 }
 
-function removeCardResult(card, query, article) {
-  if (activeController) {
-    setStatus("Wait for the current search to finish before removing a card.", "info");
-    return;
+const undoStack = [];
+const redoStack = [];
+
+function clearRemovalHistory() {
+  for (const entry of undoStack) {
+    for (const { url } of entry.prepared?.items || []) {
+      URL.revokeObjectURL(url);
+      outputUrls.delete(url);
+    }
   }
+  undoStack.length = 0;
+  redoStack.length = 0;
+}
+
+function detachPreparedCard(cardId) {
+  const articles = [...preparedResults.querySelectorAll(".card-result")].filter(
+    (article) => article.dataset.preparedCardId === cardId,
+  );
+  const nodes = [];
+  const items = [];
+  for (const article of articles) {
+    const node = article.closest(".double-face-card") || article;
+    if (!nodes.some((entry) => entry.node === node)) {
+      nodes.push({ node, nextSibling: node.nextSibling });
+    }
+    const url = article.querySelector("a[download]")?.href;
+    const key = article.dataset.preparedImageKey;
+    items.push({
+      url,
+      blob: outputBlobs.get(url),
+      key,
+      selectedName: selectedOutputs.get(url),
+    });
+    outputBlobs.delete(url);
+    selectedOutputs.delete(url);
+    preparedImageKeys.delete(key);
+  }
+  for (const { node } of nodes) node.remove();
+  preparedSection.hidden = preparedResults.childElementCount === 0;
+  updateSelectionControls();
+  return { nodes, items };
+}
+
+function restorePreparedCard(prepared) {
+  if (!prepared || prepared.nodes.length === 0) return;
+  for (const { node, nextSibling } of prepared.nodes) {
+    if (nextSibling?.parentNode === preparedResults) {
+      preparedResults.insertBefore(node, nextSibling);
+    } else {
+      preparedResults.append(node);
+    }
+  }
+  for (const { url, blob, key, selectedName } of prepared.items) {
+    if (blob) outputBlobs.set(url, blob);
+    if (selectedName !== undefined) selectedOutputs.set(url, selectedName);
+    preparedImageKeys.add(key);
+  }
+  preparedSection.hidden = false;
+  updateSelectionControls();
+}
+
+function setHistoryStatus(message, actionLabel, action) {
+  setStatus(`${message} `, "success");
+  if (!actionLabel) return;
+  const link = document.createElement("button");
+  link.type = "button";
+  link.className = "status-undo-button";
+  link.textContent = actionLabel;
+  link.addEventListener("click", action);
+  status.append(link);
+}
+
+function applyRemoval(entry) {
+  const { card, query, article } = entry;
   const lines = queryInput.value.split(/\r?\n/);
   const lineIndex = lines.findIndex(
     (line) => line.trim().toLocaleLowerCase() === query.toLocaleLowerCase(),
   );
-  if (lineIndex < 0) {
-    setStatus("Could not find the matching search-list entry.", "error");
-    return;
+  const hasPrepared = [...preparedResults.querySelectorAll(".card-result")].some(
+    (item) => item.dataset.preparedCardId === card.id,
+  );
+  if (lineIndex < 0 && !article?.isConnected && !hasPrepared) return false;
+  const resultIndex = foundCards.findIndex((result) => result.query === query);
+
+  entry.lineIndex = lineIndex;
+  entry.lineText = lineIndex >= 0 ? lines[lineIndex] : "";
+  entry.resultIndex = resultIndex;
+  entry.removedResult = resultIndex >= 0 ? foundCards[resultIndex] : null;
+  entry.nextSibling = article?.isConnected ? article.nextSibling : null;
+  entry.articleWasConnected = Boolean(article?.isConnected);
+
+  if (lineIndex >= 0) {
+    lines.splice(lineIndex, 1);
+    queryInput.value = lines.join("\n");
   }
-  lines.splice(lineIndex, 1);
-  queryInput.value = lines.join("\n");
-  foundCards = foundCards.filter((result) => result.query !== query);
+  if (entry.removedResult) foundCards.splice(resultIndex, 1);
   saveSearches();
   cachedSearchKey = JSON.stringify(getQueries());
-  article.remove();
-  removePreparedPrinting(card.id);
+  if (entry.articleWasConnected) article.remove();
+  entry.prepared = detachPreparedCard(card.id);
   reconcilePreparedResults(getQueries());
   if (foundCards.length === 0 && results.childElementCount === 0) appendEmptyState();
   updateQueryCount();
-  setStatus(`Removed ${card.name || query} from the search list.`, "success");
+  return true;
 }
 
-function makeRemoveButton(card, query, article) {
+function applyRestore(entry) {
+  const { article, nextSibling, lineText, lineIndex, resultIndex, removedResult } = entry;
+  if (lineIndex >= 0) {
+    const current = queryInput.value.split(/\r?\n/);
+    if (current.length === 1 && current[0] === "") current.length = 0;
+    current.splice(Math.min(lineIndex, current.length), 0, lineText);
+    queryInput.value = current.join("\n");
+  }
+  if (entry.articleWasConnected) {
+    results.querySelector(".empty-state")?.remove();
+    if (nextSibling?.parentNode === results) results.insertBefore(article, nextSibling);
+    else results.append(article);
+  }
+  if (removedResult) foundCards.splice(Math.min(resultIndex, foundCards.length), 0, removedResult);
+  restorePreparedCard(entry.prepared);
+  entry.prepared = null;
+  saveSearches();
+  cachedSearchKey = JSON.stringify(getQueries());
+}
+
+function undoRemoval() {
+  if (activeController) return;
+  const entry = undoStack.pop();
+  if (!entry) return;
+  applyRestore(entry);
+  redoStack.push(entry);
+  setHistoryStatus(
+    `Restored ${entry.card.name || entry.query}.`,
+    "Redo",
+    redoRemoval,
+  );
+}
+
+function redoRemoval() {
+  if (activeController) return;
+  const entry = redoStack.pop();
+  if (!entry) return;
+  if (!applyRemoval(entry)) {
+    setStatus("Could not find the matching search-list entry.", "error");
+    return;
+  }
+  undoStack.push(entry);
+  setHistoryStatus(
+    `Removed ${entry.card.name || entry.query} from the search list.`,
+    "Undo",
+    undoRemoval,
+  );
+}
+
+function removeCardResult(card, query, article) {
+  if (activeController) return;
+  const entry = { card, query, article };
+  if (!applyRemoval(entry)) {
+    setStatus("Could not find the matching search-list entry.", "error");
+    return;
+  }
+  undoStack.push(entry);
+  redoStack.length = 0;
+  setHistoryStatus(
+    `Removed ${card.name || query} from the search list.`,
+    "Undo",
+    undoRemoval,
+  );
+}
+
+function makeRemoveButton(card, label, getTarget) {
   const button = document.createElement("button");
   button.type = "button";
   button.className = "card-remove-button";
   button.textContent = "×";
   button.title = "Remove card";
-  button.setAttribute("aria-label", `Remove ${card.name || query} from the search list`);
-  button.addEventListener("click", () => removeCardResult(card, query, article));
+  button.disabled = activeController !== null;
+  button.setAttribute("aria-label", `Remove ${label} from the search list`);
+  button.addEventListener("click", () => {
+    const { query, article } = getTarget();
+    if (query) removeCardResult(card, query, article);
+  });
   return button;
+}
+
+function makePreparedRemoveButton(card, scope) {
+  return makeRemoveButton(card, card.name || "card", () => ({
+    query: scope().querySelector(".card-result")?.dataset.preparedQuery ||
+      (scope().classList.contains("card-result") ? scope().dataset.preparedQuery : undefined),
+    article: results.querySelector(
+      `.card-result[data-card-id="${CSS.escape(card.id)}"]`,
+    ),
+  }));
 }
 
 function makePrintingSelector(card, query, article) {
@@ -399,9 +561,9 @@ function updateFaceFlipButton(button, card, faceCount, activeFaceIndex) {
 function makeFaceFlipButton(card, faceCount, onFlip) {
   let activeFaceIndex = 0;
   const button = document.createElement("button");
-  button.className = "button button-secondary face-flip-button";
+  button.className = "button button-secondary face-flip-button face-flip-button--wide";
   button.type = "button";
-  button.textContent = "↻";
+  button.textContent = "↻ Flip card";
   button.addEventListener("click", () => {
     activeFaceIndex = (activeFaceIndex + 1) % faceCount;
     onFlip(activeFaceIndex);
@@ -425,7 +587,9 @@ function makeCardResult(card, query) {
     "",
     `${card.set_name || card.set?.toUpperCase() || "Unknown set"} · ${card.collector_number || "—"}`,
   );
-  header.append(makeRemoveButton(card, query, article));
+  header.append(
+    makeRemoveButton(card, card.name || query, () => ({ query, article })),
+  );
   article.append(header);
   article.append(makePrintingSelector(card, query, article));
 
@@ -469,13 +633,12 @@ function makeCardResult(card, query) {
   }
 
   if (facePanels.length > 1) {
-    header.append(
-      makeFaceFlipButton(card, facePanels.length, (activeIndex) => {
-        facePanels.forEach((panel, index) => {
-          panel.hidden = index !== activeIndex;
-        });
-      }),
-    );
+    const flipButton = makeFaceFlipButton(card, facePanels.length, (activeIndex) => {
+      facePanels.forEach((panel, index) => {
+        panel.hidden = index !== activeIndex;
+      });
+    });
+    article.append(flipButton);
   }
 
   const footer = document.createElement("footer");
@@ -671,6 +834,9 @@ function appendPreparedImage(
     "",
     `${card.set_name || card.set?.toUpperCase() || "Unknown set"} · ${card.collector_number || "—"}`,
   );
+  if (faceCount === 1) {
+    header.append(makePreparedRemoveButton(card, () => article));
+  }
   article.append(header);
 
   const facePanel = document.createElement("div");
@@ -706,6 +872,26 @@ function appendPreparedImage(
   imageLink.append(image);
   facePanel.append(imageLink);
   article.append(facePanel);
+
+  if (faceCount > 1) {
+    const groupFlip = container.parentElement?.querySelector(":scope > .face-flip-button");
+    const proxy = document.createElement("button");
+    proxy.type = "button";
+    proxy.className = "button button-secondary face-flip-button face-flip-button--wide face-flip-proxy";
+    proxy.textContent = "↻ Flip card";
+    proxy.disabled = groupFlip?.disabled ?? true;
+    proxy.addEventListener("click", () => {
+      if (groupFlip && !groupFlip.disabled) {
+        groupFlip.click();
+        proxy.setAttribute("aria-label", groupFlip.getAttribute("aria-label"));
+      }
+    });
+    proxy.setAttribute(
+      "aria-label",
+      `Show ${faceSideName((faceIndex + 1) % faceCount).toLowerCase()} of ${card.name || "card"}`,
+    );
+    article.append(proxy);
+  }
 
   const footer = document.createElement("footer");
   footer.className = "card-result-footer";
@@ -959,6 +1145,7 @@ function makePreparedFaceGroup(card, faceCount, groupKey) {
   });
   flipButton.disabled = true;
   group.append(flipButton);
+  group.append(makePreparedRemoveButton(card, () => group));
 
   return { faceContainers, flipButton };
 }
@@ -1342,6 +1529,9 @@ async function prepareAllImages() {
     flipButton.disabled = !faceContainers.every(
       (faceContainer) => faceContainer.childElementCount > 0,
     );
+    for (const proxy of flipButton.parentElement.querySelectorAll(".face-flip-proxy")) {
+      proxy.disabled = flipButton.disabled;
+    }
   }
 
   activeController = null;
@@ -1379,6 +1569,7 @@ function delay(milliseconds, signal) {
 
 async function searchCards() {
   if (activeController) return;
+  clearRemovalHistory();
   const sanitized = sanitizeSearchText(queryInput.value);
   if (sanitized.type === "deck-list" && sanitized.queries.length === 0) {
     reconcilePreparedResults([]);
@@ -1612,6 +1803,7 @@ async function searchCards() {
 }
 
 function invalidateSearchResults() {
+  clearRemovalHistory();
   foundCards = [];
   cachedSearchKey = null;
   results.replaceChildren();
@@ -1702,6 +1894,26 @@ importInput.addEventListener("change", async () => {
   } finally {
     importInput.value = "";
   }
+});
+
+document.addEventListener("keydown", (event) => {
+  if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
+  const target = event.target;
+  if (target instanceof Element && target.closest("input, textarea, select, [contenteditable]")) {
+    return;
+  }
+  const key = event.key.toLowerCase();
+  const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
+  const isUndo = key === "z" && !event.shiftKey;
+  const isRedo = isMac
+    ? key === "z" && event.shiftKey && event.metaKey
+    : key === "y" && event.ctrlKey && !event.shiftKey;
+  if (!isUndo && !isRedo) return;
+  const stack = isUndo ? undoStack : redoStack;
+  if (stack.length === 0) return;
+  event.preventDefault();
+  if (isUndo) undoRemoval();
+  else redoRemoval();
 });
 
 window.addEventListener("beforeunload", () => {

@@ -624,20 +624,41 @@ code {
   line-height: 1;
 }
 
-.card-result-header .face-flip-button {
-  right: 50px;
+.face-flip-button--wide {
+  position: static;
+  display: block;
+  width: calc(100% - 30px);
+  margin: 0 15px 12px;
+  font-size: 0.95rem;
+}
+
+.double-face-card > .face-flip-button {
+  display: none;
+}
+
+.double-face-card > .card-remove-button {
+  z-index: 2;
+}
+
+.status-undo-button {
+  margin-left: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.card-remove-button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }
 
 .card-result-header h3 {
   padding-right: 40px;
-}
-
-.card-result--double-face .card-result-header h3 {
-  padding-right: 84px;
-}
-
-.double-face-card > .face-flip-button {
-  z-index: 2;
 }
 
 .face-flip-button.is-flipped {
