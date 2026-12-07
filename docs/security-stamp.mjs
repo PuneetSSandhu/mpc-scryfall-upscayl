@@ -6,6 +6,10 @@ export function isSecretLairCard(card) {
   );
 }
 
+export function isExtendedArtCard(card) {
+  return Boolean(card?.frame_effects?.includes("extendedart"));
+}
+
 export function securityStampKind(card) {
   if (["oval", "triangle"].includes(card.security_stamp)) {
     return card.security_stamp;

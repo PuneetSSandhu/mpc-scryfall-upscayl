@@ -14,8 +14,8 @@
     >
     <title>MPC Scryfall Prep</title>
     <link rel="icon" href="./favicon.svg" type="image/svg+xml">
-    <link rel="stylesheet" href="./styles.css?v=18">
-    <script type="module" src="./app.js?v=80"></script>
+    <link rel="stylesheet" href="./styles.css?v=19">
+    <script type="module" src="./app.js?v=83"></script>
   </head>
   <body>
     <div class="page-shell">
@@ -30,6 +30,7 @@
         <nav class="header-nav" aria-label="Primary navigation">
           <a class="header-link" href="#search-panel">Search</a>
           <a class="header-link" href="#prepared-section">Prepare</a>
+          <a class="header-link" href="#tutorial-section">Tutorial</a>
           <a
             class="header-link header-link-accent"
             href="https://scryfall.com"
@@ -194,6 +195,16 @@
               and can be adjusted per face.
             </p>
           </div>
+          <div class="guide-options">
+            <label class="stamp-toggle" for="show-mpc-guides">
+              <input id="show-mpc-guides" type="checkbox" aria-describedby="mpc-guide-description">
+              <span>Show MPC safe-area outline</span>
+            </label>
+            <p id="mpc-guide-description">
+              Approximate red safe-area outline for 63 × 88 mm cards. Preview only;
+              confirm placement in MPC before ordering.
+            </p>
+          </div>
           <div class="prepared-actions">
             <span id="selection-count" class="selection-count" aria-live="polite">0 selected</span>
             <button
@@ -202,12 +213,6 @@
               type="button"
               disabled
             >Select all</button>
-            <button
-              id="choose-folder-button"
-              class="button button-secondary"
-              type="button"
-              hidden
-            >Choose save folder</button>
             <button
               id="download-all-button"
               class="button button-secondary"
@@ -222,6 +227,87 @@
             >Download selected items</button>
           </div>
           <div id="prepared-results" class="results-grid"></div>
+        </section>
+
+        <section id="tutorial-section" class="tutorial-section" aria-labelledby="tutorial-heading">
+          <div class="tutorial-heading">
+            <div>
+              <p class="eyebrow">Step-by-step guide</p>
+              <h2 id="tutorial-heading">Prepare and upload cards to MPC</h2>
+            </div>
+            <a
+              class="button button-secondary"
+              href="https://www.makeplayingcards.com/pops/faq-photo.html"
+              target="_blank"
+              rel="noopener noreferrer"
+            >MPC image FAQ ↗</a>
+          </div>
+
+          <ol class="tutorial-steps">
+            <li>
+              <strong>Build the card list</strong>
+              <p>
+                Paste card names, Moxfield or Archidekt exports, or Scryfall
+                searches into <b>Card search list</b>. Set codes and collector
+                numbers can select a specific printing.
+              </p>
+            </li>
+            <li>
+              <strong>Search and confirm printings</strong>
+              <p>
+                Select <b>Search cards</b>, then check each card and change its
+                printing from the dropdown if needed. Double-faced cards will
+                have a separate front and back face.
+              </p>
+            </li>
+            <li>
+              <strong>Prepare the print images</strong>
+              <p>
+                Select <b>Extend &amp; 2× upscale</b>. This repairs transparent
+                corners, adds edge artwork, and exports a high-resolution PNG.
+                Optionally remove oval or triangle Scryfall security stamps.
+              </p>
+            </li>
+            <li>
+              <strong>Review before downloading</strong>
+              <p>
+                Enable <b>Show MPC safe-area outline</b> to preview the
+                approximate red safe area. The guide is not included in exported
+                images; it is only a reference.
+              </p>
+            </li>
+            <li>
+              <strong>Download the prepared files</strong>
+              <p>
+                Select individual cards or use <b>Download all</b>. Keep the
+                exported filenames so the front and back faces remain identifiable.
+              </p>
+            </li>
+            <li>
+              <strong>Upload in MakePlayingCards</strong>
+              <p>
+                In MPC, choose the desired product and open its custom-upload
+                interface. Upload front and back images as separate files when
+                required, then use MPC's live preview to place and approve every face.
+                The selected MPC template is the final authority.
+              </p>
+            </li>
+          </ol>
+
+          <aside class="tutorial-faq" aria-labelledby="tutorial-faq-heading">
+            <h3 id="tutorial-faq-heading">MPC poker-card image requirements</h3>
+            <p>
+              MPC states that a poker-size card is 2.5 × 3.5 inches and requires
+              at least <b>822 × 1122 pixels at 300 DPI</b>.
+            </p>
+            <p>
+              MPC adds a 72-pixel print-bleed allowance to the image dimensions
+              (36 pixels per side at 300 DPI). At 900 DPI, that allowance becomes
+              108 pixels per side. Important text and artwork should remain inside
+              the red dotted safe area; content between the yellow bleed border and
+              red safe line has a small chance of being cut.
+            </p>
+          </aside>
         </section>
       </main>
 

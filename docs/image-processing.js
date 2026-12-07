@@ -3,9 +3,10 @@ import { extendMirroredBottomBorder } from "./mirrored-bottom-border.mjs?v=8";
 import { detectBottomCurve } from "./bottom-curve-detector.mjs?v=5";
 import {
   isSecretLairCard,
+  isExtendedArtCard,
   securityStampKind,
   supportsSecurityStampRemoval,
-} from "./security-stamp.mjs?v=7";
+} from "./security-stamp.mjs?v=8";
 
 const PADDING = 40;
 const SCALE = 2;
@@ -234,7 +235,10 @@ export async function extendAndUpscale(
       card.border_color === "borderless" ||
       card.full_art === true ||
       isSecretLairCard(card);
-    const isMirrored = isFullArtLayout && !solidColor;
+    const isExtendedArt = isExtendedArtCard(card);
+    const isMirrored =
+      (isFullArtLayout || isExtendedArt) &&
+      (!solidColor || isExtendedArt);
     const flattened = extendCardCorners(original);
     const padded = isMirrored
       ? mirrorPad(flattened, PADDING, curveMode)

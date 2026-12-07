@@ -2,10 +2,21 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  isExtendedArtCard,
   isSecretLairCard,
   securityStampKind,
   supportsSecurityStampRemoval,
 } from "../docs/security-stamp.mjs";
+
+test("recognizes extended-art frame effects", () => {
+  assert.equal(isExtendedArtCard({
+    frame_effects: ["legendary", "extendedart"],
+  }), true);
+  assert.equal(isExtendedArtCard({
+    frame_effects: ["showcase"],
+  }), false);
+  assert.equal(isExtendedArtCard({}), false);
+});
 
 test("recognizes supported normal and Universes Beyond security stamps", () => {
   assert.equal(supportsSecurityStampRemoval({

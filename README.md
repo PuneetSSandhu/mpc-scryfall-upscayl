@@ -85,14 +85,23 @@ The optional security-stamp control targets Scryfall-identified oval or
 triangular stamps. Each prepared face has its own override. Copyright notices,
 artist content, rules text, and the rest of the original scan remain in place.
 
+The **Show MPC safe-area outline** toggle adds an approximate red guide to all
+prepared previews, including both faces of double-sided cards. It assumes MPC's
+[63 × 88 mm game-card product](https://www.makeplayingcards.com/design/custom-blank-card.html),
+with 1/8 inch of bleed and a further 1/8 inch safe margin on each side. The
+guide is not included in downloaded images; check the actual placement and
+safe area in MPC's preview before ordering.
+
 ## MPC requirements
 
 MPC print products have product-specific upload templates. For Magic-sized
-**63 × 88 mm game cards**, the commonly displayed MPC template is approximately
-**816 × 1110/1111 pixels at 300 DPI**, including roughly **3 mm (about 1/8 inch)
-of bleed on each side**. MPC's uploader and currently selected card product are
-the final authority; always compare against its template and preview before
-ordering.
+**63 × 88 mm / poker-size game cards**, MPC's [image upload FAQ](https://www.makeplayingcards.com/pops/faq-photo.html)
+lists the actual printed card size as **2.5 × 3.5 inches** and a minimum upload
+of **822 × 1122 pixels at 300 DPI**. It describes **72 pixels total of print
+bleed added across each dimension**—36 pixels on each side at 300 DPI—with the
+allowance scaling proportionally at higher DPI (108 pixels per side at 900 DPI).
+MPC's uploader and currently selected card product are the final authority;
+always compare against its template and preview before ordering.
 
 In practical terms, an MPC print face needs:
 
@@ -140,8 +149,10 @@ Build and deployment → GitHub Actions**. The workflow in
 
 ### Browser download behavior
 
-Chromium browsers with the File System Access API can choose a save folder.
-Firefox and Safari do not allow a webpage to select one automatically:
+Chromium browsers with the File System Access API prompt for a save folder on
+the first download and reuse it for the current page session. Reload the page
+to choose a different folder. Firefox and Safari do not allow a webpage to
+select one automatically:
 
 - **Firefox:** enable **Always ask you where to save files** in
   **Settings → General → Downloads**.

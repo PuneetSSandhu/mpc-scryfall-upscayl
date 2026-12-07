@@ -2,11 +2,12 @@
 
 import {
   extendAndUpscale,
-} from "./image-processing.js?v=57";
+} from "./image-processing.js?v=58";
 import {
   isSecretLairCard,
+  isExtendedArtCard,
   supportsSecurityStampRemoval,
-} from "./security-stamp.mjs?v=7";
+} from "./security-stamp.mjs?v=8";
 import {
   preparedFaceGroupKey,
   preparedImageKey,
@@ -47,7 +48,6 @@ const preparedStatus = document.querySelector("#prepared-status");
 const preparedResults = document.querySelector("#prepared-results");
 const selectionCount = document.querySelector("#selection-count");
 const selectAllButton = document.querySelector("#select-all-button");
-const chooseFolderButton = document.querySelector("#choose-folder-button");
 const downloadAllButton = document.querySelector("#download-all-button");
 const downloadSelectedButton = document.querySelector("#download-selected-button");
 
@@ -900,6 +900,7 @@ function appendPreparedImage(
   if (
     card.border_color === "borderless" ||
     card.full_art === true ||
+    isExtendedArtCard(card) ||
     isSecretLairCard(card)
   ) {
     options.push(makePreparedOptionToggle(
@@ -1192,24 +1193,12 @@ function downloadAllImages() {
   requestDownloads(all, `all ${all.length} prepared ${all.length === 1 ? "image" : "images"}`);
 }
 
-async function chooseSaveFolder() {
-  try {
-    saveDirectory = await window.showDirectoryPicker({ mode: "readwrite" });
-    chooseFolderButton.textContent = `Saving to: ${saveDirectory.name}`;
-  } catch (error) {
-    if (error.name !== "AbortError") {
-      preparedStatus.textContent = `Could not use that folder: ${error.message}`;
-    }
-  }
-}
-
 async function ensureSaveDirectory() {
   if (saveDirectory) return true;
   if (typeof window.showDirectoryPicker !== "function") return false;
 
   try {
     saveDirectory = await window.showDirectoryPicker({ mode: "readwrite" });
-    chooseFolderButton.textContent = `Saving to: ${saveDirectory.name}`;
     return true;
   } catch (error) {
     if (error.name !== "AbortError") {
@@ -1333,11 +1322,18 @@ function processImageInBrowser(
   }
 
   return new Promise((resolve, reject) => {
-    const worker = new Worker(new URL("./image-worker.js?v=57", import.meta.url), {
+    const worker = new Worker(new URL("./image-worker.js?v=58", import.meta.url), {
       type: "module",
     });
     let settled = false;
+    const timeoutId = window.setTimeout(() => {
+      finish(
+        reject,
+        new Error("Image processing timed out. Cancel and retry, or reload the page."),
+      );
+    }, 180000);
     const cleanup = () => {
+      window.clearTimeout(timeoutId);
       signal.removeEventListener("abort", onAbort);
       worker.terminate();
     };
@@ -1840,10 +1836,6 @@ searchButton.addEventListener("click", searchCards);
 prepareButton.addEventListener("click", prepareAllImages);
 stampRemovalToggle.addEventListener("change", updateQueryCount);
 selectAllButton.addEventListener("click", toggleSelectAllOutputs);
-if (typeof window.showDirectoryPicker === "function") {
-  chooseFolderButton.hidden = false;
-  chooseFolderButton.addEventListener("click", chooseSaveFolder);
-}
 downloadAllButton.addEventListener("click", downloadAllImages);
 cancelButton.addEventListener("click", () => activeController?.abort());
 exportButton.addEventListener("click", exportSearches);

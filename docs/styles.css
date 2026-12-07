@@ -438,6 +438,88 @@ code {
   padding-top: 0;
 }
 
+.tutorial-section {
+  scroll-margin-top: 24px;
+  margin-bottom: 82px;
+  padding: clamp(22px, 4vw, 34px);
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background:
+    linear-gradient(135deg, rgb(240 189 103 / 5%), transparent 44%),
+    var(--surface);
+  box-shadow: var(--shadow);
+}
+
+.tutorial-heading {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 18px;
+  margin-bottom: 24px;
+}
+
+.tutorial-steps {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: tutorial;
+}
+
+.tutorial-steps li {
+  position: relative;
+  min-height: 150px;
+  padding: 18px 18px 18px 68px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: rgb(11 16 23 / 55%);
+  counter-increment: tutorial;
+}
+
+.tutorial-steps li::before {
+  content: counter(tutorial, decimal-leading-zero);
+  position: absolute;
+  top: 17px;
+  left: 17px;
+  color: var(--gold);
+  font-family: Georgia, serif;
+  font-size: 1.05rem;
+}
+
+.tutorial-steps strong {
+  display: block;
+  margin-bottom: 7px;
+  color: #edf1f5;
+  font-size: 0.9rem;
+}
+
+.tutorial-steps p,
+.tutorial-faq p {
+  color: var(--muted);
+  font-size: 0.82rem;
+  line-height: 1.65;
+}
+
+.tutorial-faq {
+  margin-top: 12px;
+  padding: 18px;
+  border: 1px solid rgb(127 214 189 / 25%);
+  border-radius: 12px;
+  background: rgb(127 214 189 / 5%);
+}
+
+.tutorial-faq h3 {
+  margin-bottom: 8px;
+  color: #dff2eb;
+  font-size: 0.92rem;
+}
+
+.tutorial-faq p:last-child {
+  margin-bottom: 0;
+}
+
 .processing-notes {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -460,6 +542,17 @@ code {
   display: block;
   margin-bottom: 3px;
   color: #dfe5eb;
+}
+
+.guide-options {
+  margin: 0 0 18px;
+}
+
+.guide-options p {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 0.75rem;
+  line-height: 1.5;
 }
 
 .prepared-actions {
@@ -730,6 +823,7 @@ code {
 }
 
 .card-image-link {
+  position: relative;
   display: block;
   overflow: hidden;
   border-radius: 9px;
@@ -743,6 +837,24 @@ code {
   aspect-ratio: 745 / 1040;
   object-fit: contain;
   transition: transform 200ms ease;
+}
+
+#prepared-results .card-image {
+  aspect-ratio: auto;
+}
+
+/* Two 1/8-inch margins within a 63 × 88 mm card plus bleed. */
+#prepared-section:has(#show-mpc-guides:checked) #prepared-results .card-image-link:has(.card-image)::after {
+  content: "";
+  position: absolute;
+  inset: 6.73% 9.16%;
+  border: 2px dotted #ff3535;
+  border-radius: 6px;
+  pointer-events: none;
+}
+
+#prepared-section:has(#show-mpc-guides:checked) #prepared-results .card-image-link:hover .card-image {
+  transform: none;
 }
 
 .card-image-link:hover .card-image {
@@ -995,6 +1107,15 @@ code {
   }
 
   .processing-notes {
+    grid-template-columns: 1fr;
+  }
+
+  .tutorial-heading {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .tutorial-steps {
     grid-template-columns: 1fr;
   }
 
