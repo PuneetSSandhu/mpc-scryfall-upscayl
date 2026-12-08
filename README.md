@@ -18,6 +18,11 @@ for the original Upscayl workflow is also included.
 
 _Adapted from [woogerboy21/mpc-scryfall](https://github.com/woogerboy21/mpc-scryfall)._
 
+## Website
+
+The published site is available at
+<https://puneetssandhu.github.io/mpc-scryfall-upscayl/>.
+
 ## Example
 
 The source artwork below is the scan returned by Scryfall. The prepared sample

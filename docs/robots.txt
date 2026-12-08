@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://puneetssandhu.github.io/mpc-scryfall-upscayl/sitemap.xml
