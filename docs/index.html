@@ -20,8 +20,9 @@
     <meta name="theme-color" content="#0b1017">
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; connect-src 'self' https://api.scryfall.com https://cards.scryfall.io; img-src 'self' https://cards.scryfall.io blob:; style-src 'self'; script-src 'self'; worker-src 'self'; base-uri 'self'; object-src 'none'"
+      content="default-src 'self'; connect-src 'self' https://api.scryfall.com https://cards.scryfall.io https://www.googletagmanager.com https://google-analytics.com https://*.google-analytics.com; img-src 'self' https://cards.scryfall.io https://www.googletagmanager.com https://google-analytics.com https://*.google-analytics.com blob:; style-src 'self'; script-src 'self' https://www.googletagmanager.com; worker-src 'self'; base-uri 'self'; object-src 'none'"
     >
+    <script src="./analytics.js?v=2"></script>
     <script type="application/ld+json">
       {
         "@context": "https://schema.org",
@@ -341,6 +342,9 @@
           Card data and images are provided by
           <a href="https://scryfall.com" target="_blank" rel="noopener noreferrer">Scryfall</a>.
           This static app sends searches directly to Scryfall; it has no server.
+          Google Analytics is used for site analytics; Google may receive
+          visit information according to its
+          <a href="https://policies.google.com/privacy" target="_blank" rel="noopener noreferrer">privacy policy</a>.
         </p>
         <p>Magic: The Gathering is © Wizards of the Coast. All rights belong to their owners.</p>
       </footer>

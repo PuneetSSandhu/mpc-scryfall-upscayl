@@ -13,8 +13,9 @@ It is intended for proxy and custom-card workflows:
 
 No images are uploaded to an application server: searches go directly to the
 public Scryfall API, image processing happens in browser memory, and the search
-list is stored only in the current browser. An optional Python desktop formatter
-for the original Upscayl workflow is also included.
+list is stored only in the current browser. The site also loads Google Analytics
+for visit metrics; Google may receive visit information. An optional Python
+desktop formatter for the original Upscayl workflow is also included.
 
 _Adapted from [woogerboy21/mpc-scryfall](https://github.com/woogerboy21/mpc-scryfall)._
 
@@ -22,6 +23,14 @@ _Adapted from [woogerboy21/mpc-scryfall](https://github.com/woogerboy21/mpc-scry
 
 The published site is available at
 <https://puneetssandhu.github.io/mpc-scryfall-upscayl/>.
+
+### Analytics setup
+
+The site loads Google Analytics directly using measurement ID `G-D7E04D3G74`.
+After deploying, confirm visits in GA4 Realtime. Review analytics consent and
+privacy requirements for your audience, and avoid sending deck lists or search
+terms to analytics. Do not add a second tag for the same property through Google
+Tag Manager, as it can duplicate page views.
 
 ## Example
 
