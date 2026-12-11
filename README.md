@@ -34,11 +34,13 @@ Tag Manager, as it can duplicate page views.
 
 ## Example
 
-![MPC Scryfall Prep usage](./python/assets/usage.gif)
+| Original full-art scan<br>744 × 1040 px | After 40 px edge extension<br>824 × 1120 px | After browser 2× upscale<br>1648 × 2240 px |
+| --- | --- | --- |
+| <img src="./docs/assets/kaalia-original.webp" width="180" alt="Original full-art Kaalia of the Vast card"> | <img src="./docs/assets/kaalia-extended.webp" width="180" alt="Kaalia of the Vast after mirrored edge extension"> | <img src="./docs/assets/kaalia-extended-upscaled.webp" width="180" alt="Kaalia of the Vast after edge extension and 2x browser upscale"> |
 
-The browser app prepares a print-ready file at 2× scale. It repairs transparent
-rounded corners, adds 40 source pixels of bleed around the card, and uses
-color-matched or mirrored edge content where appropriate.
+The center and right images are produced by the browser app's edge-extension
+and 2× Canvas-upscale pipeline. The extended border mirrors the card edges;
+this is not the separate Upscayl desktop workflow.
 
 ## What the app does
 
