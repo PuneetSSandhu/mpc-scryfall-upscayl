@@ -34,18 +34,11 @@ Tag Manager, as it can duplicate page views.
 
 ## Example
 
-The source artwork below is the scan returned by Scryfall. The prepared sample
-shows the edge-extended result: transparent rounded corners are repaired and an
-art-aware margin continues beyond the intended card edge.
+![MPC Scryfall Prep usage](./python/assets/usage.gif)
 
-| Scryfall source scan | Edge-extended print file |
-| --- | --- |
-| ![Kaalia of the Vast source scan](./imgcache/Kaalia%20of%20the%20Vast%23SLD%231563_scryfall_original.png) | ![Kaalia of the Vast extended output](./formatted/Kaalia%20of%20the%20Vast%23SLD%231563%23cornerart-edge-v2%23mirror.png) |
-
-The included samples are 744 × 1040 pixels before preparation and 824 × 1120
-pixels after 40-pixel edge extension. The browser app performs the same
-conceptual preparation at 2× scale, producing 1648 × 2240 pixels for a source of
-that size.
+The browser app prepares a print-ready file at 2× scale. It repairs transparent
+rounded corners, adds 40 source pixels of bleed around the card, and uses
+color-matched or mirrored edge content where appropriate.
 
 ## What the app does
 
