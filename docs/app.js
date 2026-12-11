@@ -1395,6 +1395,7 @@ async function prepareAllImages() {
     triangle: triangleStampToggle.checked,
   };
   const faceGroups = new Map();
+  const jobKeys = new Set();
   let retained = 0;
   const jobs = foundCards.flatMap(({ card, query }) => {
     const faces = cardFaces(card);
@@ -1425,10 +1426,11 @@ async function prepareAllImages() {
         curveMode,
         stampMode,
       );
-      if (preparedImageKeys.has(preparedKey)) {
+      if (preparedImageKeys.has(preparedKey) || jobKeys.has(preparedKey)) {
         retained += 1;
         return [];
       }
+      jobKeys.add(preparedKey);
       return [{
         card,
         query,
@@ -1649,6 +1651,7 @@ async function searchCards() {
 
   let found = completedQueries.size;
   let failed = 0;
+  let duplicateCards = 0;
   let stopReason = null;
   let cacheHits = 0;
   let batchResults = new Map();
@@ -1750,6 +1753,14 @@ async function searchCards() {
               },
               beforeFetch: waitForScryfallRequest,
             });
+        const duplicateCard = foundCards.some(
+          (result) => result.card.id === card.id,
+        );
+        if (duplicateCard) {
+          duplicateCards += 1;
+          completedQueries.add(query);
+          continue;
+        }
         foundCards.push({ card, query });
         completedQueries.add(query);
         results.append(makeCardResult(card, query));
@@ -1777,6 +1788,9 @@ async function searchCards() {
   cachedSearchKey = foundCards.length > 0 ? searchKey : null;
   const finalSearchNote =
     searchNote +
+    (duplicateCards
+      ? ` Removed ${duplicateCards} duplicate resolved ${duplicateCards === 1 ? "card" : "cards"}; each printing is prepared once.`
+      : "") +
     (cacheHits ? ` Used ${cacheHits} cached card result(s).` : "") +
     (cacheWarning ? ` ${cacheWarning}` : "");
   if (stopReason instanceof ScryfallFetchError) {
