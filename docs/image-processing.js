@@ -10,12 +10,14 @@ import { bleedPadding, DEFAULT_OUTPUT_DPI, outputSize } from "./print-geometry.m
 import { AI_UPSCALERS, aiUpscale, DEFAULT_UPSCALER } from "./ai-upscaler.mjs?v=1";
 import { resampleArea } from "./resample.mjs?v=1";
 import { setPngDpi } from "./png-dpi.mjs?v=1";
+import { copyrightRegion } from "./copyright-region.mjs?v=1";
+import { fillSolidRegion } from "./solid-region-fill.mjs?v=1";
 import {
   isSecretLairCard,
   isExtendedArtCard,
   securityStampShape,
   stampToRemove,
-} from "./security-stamp.mjs?v=9";
+} from "./security-stamp.mjs?v=10";
 
 export const RESIZE_ONLY = "resize";
 
@@ -149,6 +151,40 @@ function paintSecurityStamp(context, shape, color) {
   context.fill();
 }
 
+// The card's printed copyright line as a pixel box, in an image where the
+// card itself occupies `cardBox`; null for frames without a known position.
+function copyrightBox(card, cardBox) {
+  const notice = copyrightRegion(card);
+  if (!notice) return null;
+  return {
+    x: cardBox.x + notice.x * cardBox.width,
+    y: cardBox.y + notice.y * cardBox.height,
+    width: notice.width * cardBox.width,
+    height: notice.height * cardBox.height,
+  };
+}
+
+// Runs fillSolidRegion() on just the pixels it examines (the region and the
+// margin around it). Returns whether it filled; with `write: false` it only
+// checks, leaving the canvas unchanged.
+function fillCanvasRegion(context, region, { write = true } = {}) {
+  if (!region) return false;
+  const margin = Math.max(2, Math.round(Math.min(region.width, region.height) * 0.15));
+  const left = Math.max(0, Math.floor(region.x) - margin);
+  const top = Math.max(0, Math.floor(region.y) - margin);
+  const right = Math.min(context.canvas.width, Math.ceil(region.x + region.width) + margin);
+  const bottom = Math.min(context.canvas.height, Math.ceil(region.y + region.height) + margin);
+  if (right <= left || bottom <= top) return false;
+  const patch = context.getImageData(left, top, right - left, bottom - top);
+  const { filled } = fillSolidRegion(
+    patch,
+    { ...region, x: region.x - left, y: region.y - top },
+    { margin },
+  );
+  if (filled && write) context.putImageData(patch, left, top);
+  return filled;
+}
+
 function resizeCanvas(canvas, width, height) {
   const output = createCanvas(width, height);
   const context = output.getContext("2d");
@@ -180,25 +216,51 @@ function throwIfAborted(signal) {
   if (signal?.aborted) throw new DOMException("Image processing cancelled.", "AbortError");
 }
 
-function maskPlan(card, maskInfo, { curveMode = "auto", stampMode = "auto", stampOptions, faceIndex = 0 }) {
+// `copyrightRemoval` is the global setting and `copyrightMode` the per-face
+// override ("on", "off", or "auto" to follow the setting). Removal is only
+// planned where stage 1 found the copyright line on a plain background.
+function maskPlan(
+  card,
+  maskInfo,
+  {
+    curveMode = "auto",
+    stampMode = "auto",
+    stampOptions,
+    faceIndex = 0,
+    copyrightRemoval = false,
+    copyrightMode = "auto",
+  },
+) {
   return {
     curve: Boolean(maskInfo?.mirrored) &&
       (curveMode === "on" || (curveMode === "auto" && Boolean(maskInfo.curveDetected))),
     stamp: stampToRemove(card, { stampOptions, stampMode, faceIndex }),
+    copyright: Boolean(maskInfo?.copyrightFillable) &&
+      (copyrightMode === "on" || (copyrightMode === "auto" && Boolean(copyrightRemoval))),
   };
 }
 
-// Draws the optional bottom-curve fill and stamp removal onto the upscaled
-// print image. Everything is sized from the card's position in this image, so
-// the shapes match the chosen DPI and their edges are antialiased at full
-// resolution; colours are sampled from the upscaled card so they match it.
+function unchangedResult(base, maskInfo) {
+  return {
+    blob: base,
+    baseBlob: base,
+    curveEnabled: false,
+    stampRemoved: false,
+    copyrightRemoved: false,
+    copyrightAvailable: Boolean(maskInfo?.copyrightFillable),
+  };
+}
+
+// Draws the optional bottom-curve fill, stamp removal and copyright-line fill
+// onto the upscaled print image. Everything is sized from the card's position
+// in this image, so the shapes match the chosen DPI and their edges are
+// antialiased at full resolution; colours are sampled from the upscaled card
+// so they match it.
 async function finishPrintImage(canvas, card, maskInfo, options, baseBlob = null) {
   const { dpi } = options;
   const plan = maskPlan(card, maskInfo, options);
   const base = baseBlob || await encodePrintPng(canvas, dpi);
-  if (!plan.curve && !plan.stamp) {
-    return { blob: base, baseBlob: base, curveEnabled: false, stampRemoved: false };
-  }
+  if (!plan.curve && !plan.stamp && !plan.copyright) return unchangedResult(base, maskInfo);
 
   const { width, height } = canvas;
   const cardBox = {
@@ -207,41 +269,48 @@ async function finishPrintImage(canvas, card, maskInfo, options, baseBlob = null
     width: maskInfo.card.width * width,
     height: maskInfo.card.height * height,
   };
-  const stampShape = plan.stamp ? securityStampShape(plan.stamp, width, height) : null;
-  // Only the lower part of the image can change, so read just that band.
-  const stampTop = stampShape ? height * 0.85 : height;
-  const colorTop = cardBox.y + cardBox.height * 0.96;
-  const bandTop = Math.max(0, Math.floor(Math.min(
-    plan.curve ? bottomBorderTop(cardBox) : height,
-    stampTop,
-    colorTop,
-  )) - 1);
   const context = canvas.getContext("2d", { willReadFrequently: true });
-  const band = context.getImageData(0, bandTop, width, height - bandTop);
-  const bandCard = { ...cardBox, y: cardBox.y - bandTop };
-  const cardBottom = bandCard.y + bandCard.height;
-  // Same region the stamp colour was always taken from: the card's lowest ~3%
-  // of rows across its middle half.
-  const stampColor = stampShape
-    ? medianColor(
-        band,
-        bandCard.x + bandCard.width * 0.25,
-        cardBottom - bandCard.height * (32 / 1040),
-        bandCard.x + bandCard.width * 0.75,
-        cardBottom,
-      ) || [0, 0, 0]
-    : null;
-  if (plan.curve) {
-    fillBottomBorder(band, bandCard, bottomBorderColor(band, bandCard));
-    context.putImageData(band, 0, bandTop);
+  const stampShape = plan.stamp ? securityStampShape(plan.stamp, width, height) : null;
+  if (plan.curve || stampShape) {
+    // Only the lower part of the image can change, so read just that band.
+    const stampTop = stampShape ? height * 0.85 : height;
+    const colorTop = cardBox.y + cardBox.height * 0.96;
+    const bandTop = Math.max(0, Math.floor(Math.min(
+      plan.curve ? bottomBorderTop(cardBox) : height,
+      stampTop,
+      colorTop,
+    )) - 1);
+    const band = context.getImageData(0, bandTop, width, height - bandTop);
+    const bandCard = { ...cardBox, y: cardBox.y - bandTop };
+    const cardBottom = bandCard.y + bandCard.height;
+    // Same region the stamp colour was always taken from: the card's lowest
+    // ~3% of rows across its middle half.
+    const stampColor = stampShape
+      ? medianColor(
+          band,
+          bandCard.x + bandCard.width * 0.25,
+          cardBottom - bandCard.height * (32 / 1040),
+          bandCard.x + bandCard.width * 0.75,
+          cardBottom,
+        ) || [0, 0, 0]
+      : null;
+    if (plan.curve) {
+      fillBottomBorder(band, bandCard, bottomBorderColor(band, bandCard));
+      context.putImageData(band, 0, bandTop);
+    }
+    if (stampShape) paintSecurityStamp(context, stampShape, stampColor);
   }
-  if (stampShape) paintSecurityStamp(context, stampShape, stampColor);
+  // Checked again at print resolution, so the upscaled border decides.
+  const copyrightRemoved = plan.copyright && fillCanvasRegion(context, copyrightBox(card, cardBox));
+  if (!plan.curve && !stampShape && !copyrightRemoved) return unchangedResult(base, maskInfo);
 
   return {
     blob: await encodePrintPng(canvas, dpi),
     baseBlob: base,
     curveEnabled: plan.curve,
     stampRemoved: Boolean(plan.stamp),
+    copyrightRemoved,
+    copyrightAvailable: Boolean(maskInfo?.copyrightFillable),
   };
 }
 
@@ -249,9 +318,9 @@ async function finishPrintImage(canvas, card, maskInfo, options, baseBlob = null
 // 1. rectangular corners, bleed sized to MPC's template, then either
 //    Real-ESRGAN super-resolution (4x, area-averaged down to the exact print
 //    size) or a plain resize. The result is returned as `baseBlob`.
-// 2. the optional bottom-curve fill and stamp removal, drawn at print
-//    resolution. applyCardMasks() repeats only this stage from `baseBlob`, so
-//    changing those options never re-runs the upscaler.
+// 2. the optional bottom-curve fill, stamp removal and copyright-line fill,
+//    drawn at print resolution. applyCardMasks() repeats only this stage from
+//    `baseBlob`, so changing those options never re-runs the upscaler.
 export async function prepareCardImage(
   imageUrl,
   card,
@@ -260,6 +329,8 @@ export async function prepareCardImage(
     stampOptions = { enabled: false, oval: false, triangle: false },
     curveMode = "auto",
     stampMode = "auto",
+    copyrightRemoval = false,
+    copyrightMode = "auto",
     faceIndex = 0,
     dpi = DEFAULT_OUTPUT_DPI,
     upscaler = DEFAULT_UPSCALER,
@@ -303,6 +374,13 @@ export async function prepareCardImage(
     maskInfo = {
       mirrored: isMirrored,
       curveDetected: isMirrored && Boolean(detectBottomCurve(flattened)),
+      // Whether the copyright line sits on a plain background, checked once
+      // on the scan so the per-card option is only offered where it works.
+      copyrightFillable: fillCanvasRegion(
+        sourceContext,
+        copyrightBox(card, { x: 0, y: 0, width: bitmap.width, height: bitmap.height }),
+        { write: false },
+      ),
       card: {
         x: pad.x / padded.width,
         y: pad.y / padded.height,
@@ -343,6 +421,8 @@ export async function prepareCardImage(
     curveMode,
     stampMode,
     stampOptions,
+    copyrightRemoval,
+    copyrightMode,
     faceIndex,
   });
   return {
@@ -356,8 +436,8 @@ export async function prepareCardImage(
   };
 }
 
-// Stage 2 only: redraws the curve and stamp options on an image that
-// prepareCardImage() already upscaled. Takes well under a second.
+// Stage 2 only: redraws the curve, stamp and copyright options on an image
+// that prepareCardImage() already upscaled. Takes well under a second.
 export async function applyCardMasks(
   baseBlob,
   card,
@@ -366,15 +446,23 @@ export async function applyCardMasks(
     stampOptions = { enabled: false, oval: false, triangle: false },
     curveMode = "auto",
     stampMode = "auto",
+    copyrightRemoval = false,
+    copyrightMode = "auto",
     faceIndex = 0,
     dpi = DEFAULT_OUTPUT_DPI,
   } = {},
 ) {
-  const options = { dpi, curveMode, stampMode, stampOptions, faceIndex };
+  const options = {
+    dpi,
+    curveMode,
+    stampMode,
+    stampOptions,
+    copyrightRemoval,
+    copyrightMode,
+    faceIndex,
+  };
   const plan = maskPlan(card, maskInfo, options);
-  if (!plan.curve && !plan.stamp) {
-    return { blob: baseBlob, baseBlob, curveEnabled: false, stampRemoved: false };
-  }
+  if (!plan.curve && !plan.stamp && !plan.copyright) return unchangedResult(baseBlob, maskInfo);
   const bitmap = await createImageBitmap(baseBlob, {
     colorSpaceConversion: "none",
     premultiplyAlpha: "none",

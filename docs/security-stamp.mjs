@@ -10,18 +10,15 @@ export function isExtendedArtCard(card) {
   return Boolean(card?.frame_effects?.includes("extendedart"));
 }
 
+// The removable stamp Scryfall records for this print: "oval", "triangle", or
+// null when the card has no stamp or one of another shape (acorn, circle,
+// heart, arena). Nothing is guessed from rarity or set: Scryfall's field is
+// complete, and a guess offered removal on cards that have no stamp, such as
+// meld back faces, promo basics and early Secret Lair drops.
 export function securityStampKind(card) {
-  if (["oval", "triangle"].includes(card.security_stamp)) {
-    return card.security_stamp;
-  }
-  if (
-    isSecretLairCard(card) ||
-    card.promo_types?.includes("universesbeyond")
-  ) {
-    return "triangle";
-  }
-  if (["rare", "mythic"].includes(card.rarity)) return "oval";
-  return null;
+  return ["oval", "triangle"].includes(card?.security_stamp)
+    ? card.security_stamp
+    : null;
 }
 
 export function supportsSecurityStampRemoval(card, faceIndex = 0) {

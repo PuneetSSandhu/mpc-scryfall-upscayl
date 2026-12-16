@@ -1,11 +1,11 @@
-import { applyCardMasks, prepareCardImage } from "./image-processing.js?v=63";
+import { applyCardMasks, prepareCardImage } from "./image-processing.js?v=65";
 
 // One long-lived worker prepares every card, so the AI model and its GPU
 // shaders load once per page instead of once per image. Jobs arrive one at a
 // time; cancelling a job terminates the worker.
 //   { type: "prepare", imageUrl, card, options }: the full pipeline.
-//   { type: "mask", baseBlob, card, maskInfo, options }: only the curve and
-//     stamp options, on an image a "prepare" job already upscaled.
+//   { type: "mask", baseBlob, card, maskInfo, options }: only the curve,
+//     stamp and copyright options, on an image a "prepare" job already upscaled.
 self.addEventListener("message", async (event) => {
   const { id, type = "prepare", card, options } = event.data;
   try {

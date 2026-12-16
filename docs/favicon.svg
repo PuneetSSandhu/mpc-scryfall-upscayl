@@ -1,4 +1,13 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
-  <rect x="2" y="2" width="44" height="44" rx="13" fill="#1a202a" stroke="#9e773d" stroke-width="2"/>
-  <path d="M13 35V13h4l7 11 7-11h4v22h-5V22l-6 9-6-9v13z" fill="#e7bd72"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="face" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffdc9c"/>
+      <stop offset="1" stop-color="#e9b25a"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="15" fill="#101823"/>
+  <rect x="10.5" y="12" width="26" height="36" rx="4" fill="#101823" stroke="#8f6732" stroke-width="3" transform="rotate(-14 23.5 30)"/>
+  <rect x="22.5" y="13.5" width="29" height="40" rx="4.5" fill="url(#face)"/>
+  <path d="M37 21.5c.95 5.4 2.6 7.05 8 8-5.4.95-7.05 2.6-8 8-.95-5.4-2.6-7.05-8-8 5.4-.95 7.05-2.6 8-8z" fill="#101823"/>
+  <rect x="28.5" y="43.5" width="17" height="3.5" rx="1.75" fill="#101823" opacity=".35"/>
 </svg>

@@ -146,8 +146,18 @@ The runtime and models are served from [`docs/vendor/`](./docs/vendor/) and
 and how the models were converted.
 
 The optional security-stamp control targets Scryfall-identified oval or
-triangular stamps. Each prepared face has its own override. Copyright notices,
-artist content, rules text, and the rest of the original scan remain in place.
+triangular stamps. Each prepared face has its own override.
+
+The optional **Remove copyright line** setting (off by default) fills the
+card's printed copyright line with the colour around it, but only where that
+line sits on a plain border, as on 2015-frame cards. The fill is done by
+[`docs/solid-region-fill.mjs`](./docs/solid-region-fill.mjs), which works on
+any region: it fills small marks that are surrounded by a solid or nearly
+solid colour and leaves artwork, textured frames (such as the 1993–2003
+frames' marbled bars) and neighbouring elements like P/T boxes untouched.
+Where the line is printed is estimated per frame in
+[`docs/copyright-region.mjs`](./docs/copyright-region.mjs). Cards it can
+change get a per-face toggle.
 
 The **Show MPC safe-area outline** toggle adds an approximate red guide to all
 prepared previews, including both faces of double-sided cards. It assumes MPC's
@@ -210,20 +220,6 @@ For deployment, push the repository to GitHub and select **Settings → Pages �
 Build and deployment → GitHub Actions**. The workflow in
 [`.github/workflows/pages.yml`](./.github/workflows/pages.yml) publishes
 `docs/` on pushes to `main` or `master`.
-
-### Debug mode
-
-Add `?debug` to the address (for example <http://localhost:8000/?debug>) to
-turn on features meant for testing; `?debug=0` or no parameter leaves them
-off. Currently:
-
-- **Debug: highlight copyright notice** (on by default in debug mode) draws a
-  red box over the estimated position of each card's printed copyright notice
-  in the prepared previews. The position comes from the card's frame (1993,
-  1997, 2003, future-sight, or 2015 and later; see
-  [`docs/copyright-region.mjs`](./docs/copyright-region.mjs)); sideways layouts
-  such as classic split cards are not marked. The box is never included in
-  downloaded images.
 
 ### Browser download behavior
 

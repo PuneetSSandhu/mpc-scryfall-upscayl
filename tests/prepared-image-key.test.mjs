@@ -83,3 +83,20 @@ test("separates print settings only when they are given", () => {
     preparedFaceGroupKey(card, disabled, { ...ai600, dpi: 1200 }),
   );
 });
+
+test("separates the copyright-line setting and its per-face override", () => {
+  const base = preparedImageKey(card, face, 0, disabled);
+  assert.equal(base, preparedImageKey(card, face, 0, disabled, "auto", "auto", null, {}));
+  assert.notEqual(
+    base,
+    preparedImageKey(card, face, 0, disabled, "auto", "auto", null, { removal: true }),
+  );
+  assert.notEqual(
+    base,
+    preparedImageKey(card, face, 0, disabled, "auto", "auto", null, { mode: "on" }),
+  );
+  assert.notEqual(
+    preparedFaceGroupKey(card, disabled),
+    preparedFaceGroupKey(card, disabled, null, true),
+  );
+});

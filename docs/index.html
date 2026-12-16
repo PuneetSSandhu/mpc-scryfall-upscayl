@@ -57,26 +57,21 @@
         }
       }
     </script>
-    <link rel="icon" href="./favicon.svg" type="image/svg+xml">
-    <link rel="stylesheet" href="./styles.css?v=23">
-    <script type="module" src="./app.js?v=91"></script>
+    <link rel="icon" href="./favicon.svg?v=2" type="image/svg+xml">
+    <link rel="stylesheet" href="./styles.css?v=24">
+    <script type="module" src="./app.js?v=94"></script>
   </head>
   <body>
     <div class="page-shell">
       <header class="site-header">
         <a class="brand" href="./" aria-label="MPC Scryfall Prep home">
-          <span class="brand-mark" aria-hidden="true">M</span>
-          <span>
-            <strong>MPC Scryfall Prep</strong>
-            <small>Browser-based print workflow</small>
-          </span>
+          <img class="brand-mark" src="./favicon.svg?v=2" alt="" width="34" height="34">
+          <span class="brand-name">MPC Scryfall Prep</span>
         </a>
         <nav class="header-nav" aria-label="Primary navigation">
-          <a class="header-link" href="#search-panel">Search</a>
-          <a class="header-link" href="#prepared-section">Prepare</a>
-          <a class="header-link" href="#tutorial-section">Tutorial</a>
+          <a class="header-link" href="#tutorial-section">Guide</a>
           <a
-            class="header-link header-link-accent"
+            class="header-link"
             href="https://scryfall.com"
             target="_blank"
             rel="noopener noreferrer"
@@ -86,141 +81,119 @@
 
       <main>
         <section class="intro">
-          <div class="intro-copy-block">
-            <p class="eyebrow">Create MTG proxies for MakePlayingCards</p>
-            <h1>Create print-ready MTG proxy cards.</h1>
-            <p class="intro-copy">
-              Find exact Magic printings, add production bleed, and export
-              high-resolution PNGs without uploading your list to a server.
-            </p>
-            <div class="hero-badges" aria-label="Application features">
-              <span>No backend</span>
-              <span>AI upscaling</span>
-              <span>Smart bleed</span>
-              <span>MPC-sized workflow</span>
-            </div>
-          </div>
-          <div class="workflow" aria-label="Card preparation workflow">
-            <div class="workflow-step">
-              <span class="step-number">01</span>
-              <div>
-                <strong>Search</strong>
-                <p>Paste a decklist or Scryfall query.</p>
-              </div>
-            </div>
-            <div class="workflow-step">
-              <span class="step-number">02</span>
-              <div>
-                <strong>Prepare</strong>
-                <p>Add bleed and AI-upscale locally.</p>
-              </div>
-            </div>
-            <div class="workflow-step">
-              <span class="step-number">03</span>
-              <div>
-                <strong>Export</strong>
-                <p>Download PNGs for MPC upload.</p>
-              </div>
-            </div>
-          </div>
+          <h1>Create print-ready MTG proxy cards.</h1>
+          <p class="intro-copy">
+            Find exact Magic printings, add bleed, AI-upscale, and export PNGs
+            sized for MakePlayingCards. Everything runs in your browser — your
+            list is never uploaded to a server.
+          </p>
         </section>
 
-        <section id="search-panel" class="list-panel panel" aria-labelledby="list-heading">
-          <div class="panel-heading">
-            <div>
-              <p class="eyebrow">Your collection</p>
-              <h2 id="list-heading">Card search list</h2>
+        <div class="workspace">
+          <section id="search-panel" class="panel card-list-panel" aria-labelledby="list-heading">
+            <div class="panel-header">
+              <h2 id="list-heading">Card list</h2>
+              <span id="query-count" class="badge">0 searches</span>
+              <div class="panel-header-actions">
+                <label class="button button-ghost button-sm file-button" for="import-file">Import</label>
+                <input id="import-file" class="sr-only" type="file" accept=".txt,text/plain">
+                <button id="export-button" class="button button-ghost button-sm" type="button">Export</button>
+              </div>
             </div>
-            <span id="query-count" class="count-badge">0 searches</span>
-          </div>
 
-          <label class="sr-only" for="card-queries">Card names and searches</label>
-          <textarea
-            id="card-queries"
-            rows="7"
-            spellcheck="false"
-            placeholder="One card name or Scryfall search per line&#10;Arcane Signet&#10;Yuriko, the Tiger's Shadow s:CMM cn:690"
-          ></textarea>
+            <label class="sr-only" for="card-queries">Card names and searches</label>
+            <textarea
+              id="card-queries"
+              rows="8"
+              spellcheck="false"
+              placeholder="One card name or Scryfall search per line&#10;Arcane Signet&#10;Yuriko, the Tiger's Shadow s:CMM cn:690"
+            ></textarea>
 
-          <div class="list-actions">
-            <button id="search-button" class="button button-primary" type="button">
-              Search cards
-            </button>
-            <button id="prepare-button" class="button button-secondary" type="button" disabled>
-              Prepare print files
-            </button>
-            <div class="stamp-options">
-              <label class="stamp-toggle" for="remove-security-stamps">
-                <input id="remove-security-stamps" type="checkbox" aria-controls="stamp-types">
-                <span>Remove security stamps</span>
-              </label>
-              <fieldset id="stamp-types" class="stamp-type-options" disabled>
-                <legend class="sr-only">Stamp types to remove</legend>
-                <label class="stamp-toggle" for="remove-oval-stamp">
-                  <input id="remove-oval-stamp" type="checkbox" checked>
-                  <span>Oval</span>
-                </label>
-                <label class="stamp-toggle" for="remove-triangle-stamp">
-                  <input id="remove-triangle-stamp" type="checkbox" checked>
-                  <span>Triangle</span>
-                </label>
-              </fieldset>
+            <div class="panel-footer">
+              <button id="search-button" class="button button-primary" type="button">
+                Search cards
+              </button>
+              <details class="tips">
+                <summary>Search tips</summary>
+                <p>
+                  Paste or import an export from Moxfield, Archidekt, or another
+                  deck service. Set codes narrow the printing and collector
+                  numbers pick an exact one; duplicate copies are collapsed.
+                  Scryfall syntax such as <code>Lightning Bolt s:m10</code> works
+                  too, and a broader search uses its first match.
+                </p>
+              </details>
             </div>
-            <button id="cancel-button" class="button button-danger" type="button" hidden>
-              Cancel
-            </button>
-            <span class="action-spacer"></span>
-            <label class="button button-secondary file-button" for="import-file">
-              Import deck/list
-            </label>
-            <input id="import-file" class="sr-only" type="file" accept=".txt,text/plain">
-            <button id="export-button" class="button button-secondary" type="button">
-              Export list
-            </button>
-          </div>
+          </section>
 
-          <div class="output-options" role="group" aria-label="Print file settings">
-            <label class="output-option" for="upscaler-select">
-              <span>Upscaler</span>
-              <select id="upscaler-select" class="output-select">
+          <section class="panel settings-panel" aria-labelledby="settings-heading">
+            <div class="panel-header">
+              <h2 id="settings-heading">Print settings</h2>
+            </div>
+
+            <div class="field">
+              <label class="field-label" for="upscaler-select">Upscaler</label>
+              <select id="upscaler-select" class="select">
                 <option value="realesr-general-x4v3">AI · Real-ESRGAN general (best for painted art)</option>
                 <option value="realesr-animevideov3">AI · Real-ESRGAN illustration (about 2× faster)</option>
                 <option value="resize">Standard resize (no AI, fastest)</option>
               </select>
-            </label>
-            <label class="output-option" for="output-dpi-select">
-              <span>Print resolution</span>
-              <select id="output-dpi-select" class="output-select" aria-describedby="output-dpi-hint">
+            </div>
+
+            <div class="field">
+              <label class="field-label" for="output-dpi-select">Print resolution</label>
+              <select id="output-dpi-select" class="select" aria-describedby="output-dpi-hint">
                 <option value="300">300 DPI · 822 × 1122 px (MPC minimum)</option>
                 <option value="600">600 DPI · 1644 × 2244 px (default)</option>
                 <option value="800">800 DPI · 2192 × 2992 px</option>
                 <option value="1200">1200 DPI · 3288 × 4488 px (large files)</option>
               </select>
-            </label>
-            <p id="output-dpi-hint" class="output-hint">
-              MPC asks for at least <b>300 DPI (822 × 1122 px)</b> for poker-size
-              cards. That matches Scryfall's own scans, so at 300 DPI the card is
-              not enlarged; 600 DPI and above upscale it.
-            </p>
-          </div>
+              <p id="output-dpi-hint" class="field-hint">
+                300 DPI matches Scryfall's scans; higher settings upscale the card.
+              </p>
+            </div>
 
-          <p class="help-text">
-            Import or paste an export from Moxfield, Archidekt, or another deck
-            service. Set codes narrow the printing; collector numbers select an
-            exact version. Duplicate copies are collapsed. Each line becomes one
-            card: Scryfall syntax such as <code>Lightning Bolt s:m10</code> can
-            pick a printing, and a broader search uses its first match.
-            Printing lists load on demand, while searches and results stay in
-            this browser.
-          </p>
-        </section>
+            <div class="field">
+              <label class="switch" for="remove-security-stamps">
+                <span>Remove security stamps</span>
+                <input id="remove-security-stamps" type="checkbox" role="switch" aria-controls="stamp-types">
+              </label>
+              <fieldset id="stamp-types" class="switch-group" disabled>
+                <legend class="sr-only">Stamp types to remove</legend>
+                <label class="switch" for="remove-oval-stamp">
+                  <span>Oval</span>
+                  <input id="remove-oval-stamp" type="checkbox" role="switch" checked>
+                </label>
+                <label class="switch" for="remove-triangle-stamp">
+                  <span>Triangle</span>
+                  <input id="remove-triangle-stamp" type="checkbox" role="switch" checked>
+                </label>
+              </fieldset>
+            </div>
+
+            <div class="field">
+              <label class="switch" for="remove-copyright">
+                <span>Remove copyright line</span>
+                <input id="remove-copyright" type="checkbox" role="switch" aria-describedby="remove-copyright-hint">
+              </label>
+              <p id="remove-copyright-hint" class="field-hint">
+                Only where it is printed on a plain border; textured frames are left as printed.
+              </p>
+            </div>
+
+            <button id="prepare-button" class="button button-primary button-block" type="button" disabled>
+              Prepare print files
+            </button>
+          </section>
+        </div>
+
+        <button id="cancel-button" class="button button-danger" type="button" hidden>
+          Cancel
+        </button>
 
         <section class="results-section" aria-labelledby="results-heading">
-          <div class="results-heading">
-            <div>
-              <p class="eyebrow">Search results</p>
-              <h2 id="results-heading">Cards</h2>
-            </div>
+          <div class="section-header">
+            <h2 id="results-heading">Cards</h2>
             <div class="status-group">
               <p id="status" class="status" role="status" aria-live="polite">
                 Enter one or more searches to get started.
@@ -238,109 +211,76 @@
 
           <div id="results" class="results-grid" aria-live="polite">
             <div class="empty-state">
-              <span class="empty-icon" aria-hidden="true">✦</span>
-              <h3>Your results will appear here</h3>
-              <p>Card images link directly to their original Scryfall scans.</p>
+              <h3>No cards yet</h3>
+              <p>Search your list to see each card's original Scryfall scan.</p>
             </div>
           </div>
         </section>
 
-        <section id="prepared-section" class="results-section prepared-section" aria-labelledby="prepared-heading" hidden>
-          <div class="results-heading">
-            <div>
-              <p class="eyebrow">MPC preparation</p>
-              <h2 id="prepared-heading">Extended &amp; upscaled cards</h2>
-            </div>
+        <section id="prepared-section" class="results-section" aria-labelledby="prepared-heading" hidden>
+          <div class="section-header">
+            <h2 id="prepared-heading">Print files</h2>
             <p id="prepared-status" class="status" role="status" aria-live="polite"></p>
           </div>
-          <div class="processing-notes">
-            <p>
-              <strong>Print-safe edges.</strong> Rounded corners are repaired
-              and the card receives color-matched or mirrored bleed sized to
-              MPC's poker-card template.
-            </p>
-            <p>
-              <strong>True upscaling.</strong> Real-ESRGAN reconstructs detail at
-              4× on your device (GPU through WebGPU where available), then the
-              image is sized exactly to MPC's template at the chosen DPI, with
-              the DPI recorded in the PNG.
-            </p>
-            <p>
-              <strong>Original details retained.</strong> Copyright notices and
-              artist credits stay intact. Security-stamp removal and the
-              bottom-curve fill are
-              optional and can be switched per face instantly, without
-              upscaling again.
-            </p>
-          </div>
-          <div class="guide-options">
-            <div class="guide-option">
-              <label class="stamp-toggle" for="show-mpc-guides">
-                <input id="show-mpc-guides" type="checkbox" aria-describedby="mpc-guide-description">
+
+          <div class="toolbar">
+            <div class="toolbar-group">
+              <label
+                class="switch"
+                for="show-mpc-guides"
+                title="Approximate safe area for 63 × 88 mm cards. Preview only."
+              >
                 <span>Show MPC safe-area outline</span>
+                <input id="show-mpc-guides" type="checkbox" role="switch" aria-describedby="mpc-guide-description">
               </label>
-              <p id="mpc-guide-description">
+              <p id="mpc-guide-description" class="sr-only">
                 Approximate red safe-area outline for 63 × 88 mm cards. Preview only;
                 confirm placement in MPC before ordering.
               </p>
             </div>
-            <!-- Shown only in debug mode (?debug); see app.js. -->
-            <div id="copyright-debug-option" class="guide-option" hidden>
-              <label class="stamp-toggle" for="show-copyright-boxes">
-                <input id="show-copyright-boxes" type="checkbox" aria-describedby="copyright-box-description">
-                <span>Debug: highlight copyright notice</span>
-              </label>
-              <p id="copyright-box-description">
-                Draws a red box where each card's frame prints its copyright
-                notice, to check the estimated positions. Preview only; not
-                exported.
-              </p>
+            <div class="toolbar-group toolbar-actions">
+              <span id="selection-count" class="selection-count" aria-live="polite">0 selected</span>
+              <button
+                id="select-all-button"
+                class="button button-secondary"
+                type="button"
+                disabled
+              >Select all</button>
+              <button
+                id="download-all-button"
+                class="button button-secondary"
+                type="button"
+                disabled
+              >Download all</button>
+              <button
+                id="download-selected-button"
+                class="button button-primary"
+                type="button"
+                disabled
+              >Download selected</button>
             </div>
           </div>
-          <div class="prepared-actions">
-            <span id="selection-count" class="selection-count" aria-live="polite">0 selected</span>
-            <button
-              id="select-all-button"
-              class="button button-secondary"
-              type="button"
-              disabled
-            >Select all</button>
-            <button
-              id="download-all-button"
-              class="button button-secondary"
-              type="button"
-              disabled
-            >Download all</button>
-            <button
-              id="download-selected-button"
-              class="button button-primary"
-              type="button"
-              disabled
-            >Download selected items</button>
-          </div>
+
           <div id="prepared-results" class="results-grid"></div>
         </section>
 
-        <section id="tutorial-section" class="tutorial-section" aria-labelledby="tutorial-heading">
-          <div class="tutorial-heading">
-            <div>
-              <p class="eyebrow">Step-by-step guide</p>
-              <h2 id="tutorial-heading">Prepare and upload cards to MPC</h2>
-            </div>
+        <section id="tutorial-section" class="panel guide" aria-labelledby="tutorial-heading">
+          <div class="section-header">
+            <h2 id="tutorial-heading">Prepare and upload cards to MPC</h2>
             <a
-              class="button button-secondary"
+              class="button button-secondary button-sm"
               href="https://www.makeplayingcards.com/pops/faq-photo.html"
               target="_blank"
               rel="noopener noreferrer"
             >MPC image FAQ ↗</a>
           </div>
 
-          <ol class="tutorial-steps">
+          <ol class="guide-steps">
             <li>
               <strong>Build the card list</strong>
               <p>
                 Paste card names, Moxfield or Archidekt exports, or Scryfall
-                searches into <b>Card search list</b>. Set codes and collector
+                searches into the <b>Card list</b>. Set codes and collector
                 numbers can select a specific printing.
               </p>
             </li>
@@ -348,59 +288,52 @@
               <strong>Search and confirm printings</strong>
               <p>
                 Select <b>Search cards</b>, then check each card and change its
-                printing from the dropdown if needed. Double-faced cards will
-                have a separate front and back face.
+                printing from the dropdown if needed. Double-faced cards have a
+                separate front and back face.
               </p>
             </li>
             <li>
               <strong>Prepare the print images</strong>
               <p>
-                Choose an upscaler and print resolution, then select
-                <b>Prepare print files</b>. This repairs transparent corners,
-                adds edge artwork, AI-upscales the card in your browser, and
-                exports a PNG sized for MPC. The first AI run downloads the model
-                (about 36 MB). Optionally remove oval or triangle Scryfall
-                security stamps.
+                Pick an upscaler and resolution in <b>Print settings</b>, then
+                select <b>Prepare print files</b>. Corners are repaired, bleed is
+                added, and the card is upscaled in your browser. The first AI run
+                downloads the model (about 36 MB).
               </p>
             </li>
             <li>
               <strong>Review before downloading</strong>
               <p>
-                Enable <b>Show MPC safe-area outline</b> to preview the
-                approximate red safe area. The guide is not included in exported
-                images; it is only a reference.
+                Turn on <b>Show MPC safe-area outline</b> to preview the
+                approximate safe area. The outline is never included in the
+                exported images.
               </p>
             </li>
             <li>
               <strong>Download the prepared files</strong>
               <p>
                 Select individual cards or use <b>Download all</b>. Keep the
-                exported filenames so the front and back faces remain identifiable.
+                exported filenames so front and back faces stay identifiable.
               </p>
             </li>
             <li>
               <strong>Upload in MakePlayingCards</strong>
               <p>
-                In MPC, choose the desired product and open its custom-upload
-                interface. Upload front and back images as separate files when
-                required, then use MPC's live preview to place and approve every face.
-                The selected MPC template is the final authority.
+                Choose a product in MPC and open its custom-upload interface.
+                Upload front and back images as separate files when required,
+                then use MPC's live preview to place and approve every face.
               </p>
             </li>
           </ol>
 
-          <aside class="tutorial-faq" aria-labelledby="tutorial-faq-heading">
+          <aside class="guide-note" aria-labelledby="tutorial-faq-heading">
             <h3 id="tutorial-faq-heading">MPC poker-card image requirements</h3>
             <p>
-              MPC states that a poker-size card is 2.5 × 3.5 inches and requires
-              at least <b>822 × 1122 pixels at 300 DPI</b>.
-            </p>
-            <p>
-              MPC adds a 72-pixel print-bleed allowance to the image dimensions
-              (36 pixels per side at 300 DPI). At 900 DPI, that allowance becomes
-              108 pixels per side. Important text and artwork should remain inside
-              the red dotted safe area; content between the yellow bleed border and
-              red safe line has a small chance of being cut.
+              A poker-size card is 2.5 × 3.5 inches, and MPC requires at least
+              <b>822 × 1122 pixels at 300 DPI</b>. That includes a 72-pixel bleed
+              allowance (36 pixels per side at 300 DPI, 108 at 900 DPI). Keep
+              important text and art inside the red dotted safe area; anything
+              between the yellow bleed border and the red safe line may be cut.
             </p>
           </aside>
         </section>

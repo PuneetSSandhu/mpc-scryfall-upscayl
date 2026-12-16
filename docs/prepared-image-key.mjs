@@ -4,6 +4,8 @@ function outputParts(output) {
   return output ? [output.upscaler, output.dpi] : [];
 }
 
+// `copyright` is { removal, mode }: the global copyright-line setting and the
+// per-face override ("auto", "on" or "off").
 export function preparedImageKey(
   card,
   face,
@@ -12,6 +14,7 @@ export function preparedImageKey(
   curveMode = "auto",
   stampMode = "auto",
   output = null,
+  { removal = false, mode = "auto" } = {},
 ) {
   return JSON.stringify([
     card.id,
@@ -21,15 +24,18 @@ export function preparedImageKey(
     Boolean(stampOptions.enabled && stampOptions.triangle),
     curveMode,
     stampMode,
+    Boolean(removal),
+    mode,
     ...outputParts(output),
   ]);
 }
 
-export function preparedFaceGroupKey(card, stampOptions, output = null) {
+export function preparedFaceGroupKey(card, stampOptions, output = null, copyrightRemoval = false) {
   return JSON.stringify([
     card.id,
     Boolean(stampOptions.enabled && stampOptions.oval),
     Boolean(stampOptions.enabled && stampOptions.triangle),
+    Boolean(copyrightRemoval),
     ...outputParts(output),
   ]);
 }

@@ -4,7 +4,7 @@ import {
   applyCardMasks,
   prepareCardImage,
   RESIZE_ONLY,
-} from "./image-processing.js?v=63";
+} from "./image-processing.js?v=65";
 import { AI_UPSCALERS, DEFAULT_UPSCALER } from "./ai-upscaler.mjs?v=1";
 import {
   DEFAULT_OUTPUT_DPI,
@@ -12,16 +12,15 @@ import {
   OUTPUT_DPI_OPTIONS,
   outputSize,
 } from "./print-geometry.mjs?v=3";
-import { copyrightRegionInTemplate } from "./copyright-region.mjs?v=1";
 import {
   isSecretLairCard,
   isExtendedArtCard,
   supportsSecurityStampRemoval,
-} from "./security-stamp.mjs?v=9";
+} from "./security-stamp.mjs?v=10";
 import {
   preparedFaceGroupKey,
   preparedImageKey,
-} from "./prepared-image-key.mjs?v=4";
+} from "./prepared-image-key.mjs?v=5";
 import {
   makePrintingQuery,
   parseDeckText,
@@ -49,18 +48,10 @@ const stampRemovalToggle = document.querySelector("#remove-security-stamps");
 const stampTypeOptions = document.querySelector("#stamp-types");
 const ovalStampToggle = document.querySelector("#remove-oval-stamp");
 const triangleStampToggle = document.querySelector("#remove-triangle-stamp");
+const copyrightRemovalToggle = document.querySelector("#remove-copyright");
 const cancelButton = document.querySelector("#cancel-button");
 const upscalerSelect = document.querySelector("#upscaler-select");
 const outputDpiSelect = document.querySelector("#output-dpi-select");
-const copyrightDebugOption = document.querySelector("#copyright-debug-option");
-const copyrightBoxToggle = document.querySelector("#show-copyright-boxes");
-
-// Debug features are enabled by opening the page with ?debug (or ?debug=1);
-// ?debug=0 or no parameter leaves them off.
-const DEBUG = (() => {
-  const value = new URLSearchParams(window.location.search).get("debug");
-  return value !== null && !["0", "false", "off"].includes(value.toLowerCase());
-})();
 const importInput = document.querySelector("#import-file");
 const exportButton = document.querySelector("#export-button");
 const results = document.querySelector("#results");
@@ -89,6 +80,7 @@ const selectedOutputs = new Map();
 const preparedImageKeys = new Set();
 const curveModeOverrides = new Map();
 const stampModeOverrides = new Map();
+const copyrightModeOverrides = new Map();
 
 function updateSelectionControls() {
   const count = selectedOutputs.size;
@@ -143,6 +135,7 @@ function updateQueryCount() {
   searchButton.disabled = count === 0 || activeController !== null;
   prepareButton.disabled = foundCards.length === 0 || activeController !== null;
   stampRemovalToggle.disabled = activeController !== null;
+  copyrightRemovalToggle.disabled = activeController !== null;
   upscalerSelect.disabled = activeController !== null;
   outputDpiSelect.disabled = activeController !== null;
   stampTypeOptions.disabled =
@@ -556,7 +549,6 @@ function makePreparedRemoveButton(card, scope) {
 function makePrintingSelector(card, query, article) {
   const control = document.createElement("label");
   control.className = "printing-control";
-  appendText(control, "span", "printing-label", "Printing");
 
   const select = document.createElement("select");
   select.className = "printing-select";
@@ -567,12 +559,8 @@ function makePrintingSelector(card, query, article) {
   select.append(currentOption);
   control.append(select);
 
-  const message = appendText(
-    control,
-    "span",
-    "printing-status",
-    "Open to load all printings.",
-  );
+  // Empty until the printings list is opened; hidden by CSS while empty.
+  const message = appendText(control, "span", "printing-status", "");
   let printings;
   let loading;
 
@@ -740,9 +728,8 @@ function appendError(query, error) {
 function appendEmptyState() {
   const empty = document.createElement("div");
   empty.className = "empty-state";
-  appendText(empty, "span", "empty-icon", "✦");
-  appendText(empty, "h3", "", "Your results will appear here");
-  appendText(empty, "p", "", "Card images link directly to their original Scryfall scans.");
+  appendText(empty, "h3", "", "No cards yet");
+  appendText(empty, "p", "", "Search your list to see each card's original Scryfall scan.");
   results.append(empty);
 }
 
@@ -755,6 +742,7 @@ function clearPreparedResults() {
   preparedImageKeys.clear();
   curveModeOverrides.clear();
   stampModeOverrides.clear();
+  copyrightModeOverrides.clear();
   preparedResults.replaceChildren();
   preparedSection.hidden = true;
   preparedStatus.textContent = "";
@@ -877,6 +865,10 @@ function appendPreparedImage(
     curveEnabled = curveMode === "on",
     stampMode = "auto",
     stampRemoved = stampMode === "on",
+    copyrightRemoval = false,
+    copyrightMode = "auto",
+    copyrightRemoved = false,
+    copyrightAvailable = false,
     insertBefore = null,
     placeBefore = null,
     baseKey = null,
@@ -899,6 +891,8 @@ function appendPreparedImage(
   article.dataset.curveEnabled = String(curveEnabled);
   article.dataset.stampMode = stampMode;
   article.dataset.stampRemoved = String(stampRemoved);
+  article.dataset.copyrightMode = copyrightMode;
+  article.dataset.copyrightRemoved = String(copyrightRemoved);
   preparedImageKeys.add(preparedKey);
   if (faceCount > 1) article.classList.add("card-result--double-face");
   const header = document.createElement("header");
@@ -949,20 +943,6 @@ function appendPreparedImage(
     { once: true },
   );
   imageLink.append(image);
-  // Debug only: preview marker over the printed copyright notice, to check
-  // the per-frame positions. The exported file is untouched.
-  const copyrightBox = DEBUG ? copyrightRegionInTemplate(card) : null;
-  if (copyrightBox) {
-    // CSSOM properties are allowed by the page CSP.
-    const marker = document.createElement("span");
-    marker.className = "copyright-marker";
-    marker.setAttribute("aria-hidden", "true");
-    marker.style.left = `${(copyrightBox.x * 100).toFixed(3)}%`;
-    marker.style.top = `${(copyrightBox.y * 100).toFixed(3)}%`;
-    marker.style.width = `${(copyrightBox.width * 100).toFixed(3)}%`;
-    marker.style.height = `${(copyrightBox.height * 100).toFixed(3)}%`;
-    imageLink.append(marker);
-  }
   facePanel.append(imageLink);
   article.append(facePanel);
 
@@ -1009,6 +989,7 @@ function appendPreparedImage(
         faceIndex,
         faceCount,
         stampOptions,
+        copyrightRemoval,
         output,
         curveMode: enabled ? "on" : "off",
       }),
@@ -1028,14 +1009,35 @@ function appendPreparedImage(
         faceIndex,
         faceCount,
         stampOptions,
+        copyrightRemoval,
         output,
         stampMode: enabled ? "on" : "off",
       }),
     ));
   }
+  if (copyrightAvailable) {
+    options.push(makePreparedOptionToggle(
+      "Remove copyright line",
+      "copyright",
+      copyrightRemoved,
+      imageName,
+      (enabled) => reprocessPreparedImage({
+        article,
+        card,
+        query,
+        face,
+        faceIndex,
+        faceCount,
+        stampOptions,
+        copyrightRemoval,
+        output,
+        copyrightMode: enabled ? "on" : "off",
+      }),
+    ));
+  }
   footer.append(...options);
   const selectButton = document.createElement("button");
-  selectButton.className = "button button-secondary selection-button";
+  selectButton.className = "button button-secondary button-sm selection-button";
   selectButton.type = "button";
   selectButton.textContent = "Select";
   selectButton.setAttribute("aria-label", `Select ${imageName} for download`);
@@ -1069,7 +1071,14 @@ function appendPreparedImage(
   const download = document.createElement("a");
   download.href = url;
   download.download = fileName;
-  download.textContent = "Download PNG";
+  download.className = "button button-secondary button-sm";
+  download.textContent = "Download";
+  download.setAttribute(
+    "aria-label",
+    faceCount > 1
+      ? `Download both faces of ${card.name || query} as PNG`
+      : `Download ${imageName} as PNG`,
+  );
   download.addEventListener("click", (event) => {
     event.preventDefault();
     requestDownloads(
@@ -1133,16 +1142,20 @@ async function reprocessPreparedImage({
   faceIndex,
   faceCount,
   stampOptions,
+  copyrightRemoval = false,
   output,
   curveMode,
   stampMode,
+  copyrightMode,
 }) {
   if (activeController || article.isConnected === false) return;
 
   const previousCurveMode = article.dataset.curveMode || "auto";
   const previousStampMode = article.dataset.stampMode || "auto";
+  const previousCopyrightMode = article.dataset.copyrightMode || "auto";
   const nextCurveMode = curveMode ?? previousCurveMode;
   const nextStampMode = stampMode ?? previousStampMode;
+  const nextCopyrightMode = copyrightMode ?? previousCopyrightMode;
   const autoKey = preparedImageKey(
     card,
     face,
@@ -1150,6 +1163,8 @@ async function reprocessPreparedImage({
     stampOptions,
     "auto",
     "auto",
+    null,
+    { removal: copyrightRemoval },
   );
   const preparedKey = preparedImageKey(
     card,
@@ -1159,6 +1174,7 @@ async function reprocessPreparedImage({
     nextCurveMode,
     nextStampMode,
     output,
+    { removal: copyrightRemoval, mode: nextCopyrightMode },
   );
   const imageName = face.name || card.name;
   const wasSelected = article.dataset.selected === "true";
@@ -1167,6 +1183,7 @@ async function reprocessPreparedImage({
   const { signal } = activeController;
   curveModeOverrides.set(autoKey, nextCurveMode);
   stampModeOverrides.set(autoKey, nextStampMode);
+  copyrightModeOverrides.set(autoKey, nextCopyrightMode);
   cancelButton.hidden = false;
   preparedStatus.textContent = `Updating image options for ${imageName}…`;
   updateSelectionControls();
@@ -1174,7 +1191,15 @@ async function reprocessPreparedImage({
 
   try {
     const prefix = `Updating image options for ${imageName}`;
-    const { blob, curveEnabled, stampRemoved, backend, baseKey } = await prepareFaceImage({
+    const {
+      blob,
+      curveEnabled,
+      stampRemoved,
+      copyrightRemoved,
+      copyrightAvailable,
+      backend,
+      baseKey,
+    } = await prepareFaceImage({
       card,
       face,
       faceIndex,
@@ -1184,6 +1209,8 @@ async function reprocessPreparedImage({
         stampOptions,
         curveMode: nextCurveMode,
         stampMode: nextStampMode,
+        copyrightRemoval,
+        copyrightMode: nextCopyrightMode,
         faceIndex,
         upscaler: output.upscaler,
         dpi: output.dpi,
@@ -1212,6 +1239,10 @@ async function reprocessPreparedImage({
         curveEnabled,
         stampMode: nextStampMode,
         stampRemoved,
+        copyrightRemoval,
+        copyrightMode: nextCopyrightMode,
+        copyrightRemoved,
+        copyrightAvailable,
         baseKey,
       },
     );
@@ -1220,11 +1251,14 @@ async function reprocessPreparedImage({
     if (wasSelected) {
       replacement.querySelector(".selection-button").applySelection(true);
     }
-    preparedStatus.textContent =
-      `Updated image options for ${imageName}.`;
+    // The fill is checked again at print resolution and can decline there.
+    preparedStatus.textContent = copyrightMode === "on" && !copyrightRemoved
+      ? `The copyright line on ${imageName} is not on a plain background here, so it was left as printed.`
+      : `Updated image options for ${imageName}.`;
   } catch (error) {
     curveModeOverrides.set(autoKey, previousCurveMode);
     stampModeOverrides.set(autoKey, previousStampMode);
+    copyrightModeOverrides.set(autoKey, previousCopyrightMode);
     const curveControl = article.querySelector('[data-option="curve"]');
     if (curveControl) {
       const enabled =
@@ -1238,6 +1272,10 @@ async function reprocessPreparedImage({
         previousStampMode === "on" ||
         (previousStampMode === "auto" && article.dataset.stampRemoved === "true");
       stampControl.setAttribute("aria-checked", String(enabled));
+    }
+    const copyrightControl = article.querySelector('[data-option="copyright"]');
+    if (copyrightControl) {
+      copyrightControl.setAttribute("aria-checked", article.dataset.copyrightRemoved);
     }
     if (error.name !== "AbortError") {
       preparedStatus.textContent =
@@ -1440,7 +1478,7 @@ function describePrepareProgress(prefix, progress, output) {
     case "finishing":
       return `${prefix}: sizing to ${width} × ${height} px and saving as PNG…`;
     case "masking":
-      return `${prefix}: redrawing the curve and stamp options (no upscaling needed)…`;
+      return `${prefix}: redrawing the card options (no upscaling needed)…`;
     default:
       return `${prefix}…`;
   }
@@ -1517,7 +1555,7 @@ function pruneBaseImages() {
 }
 
 function runImageJob(job, signal, onProgress) {
-  imageWorker ??= new Worker(new URL("./image-worker.js?v=63", import.meta.url), {
+  imageWorker ??= new Worker(new URL("./image-worker.js?v=65", import.meta.url), {
     type: "module",
   });
   const worker = imageWorker;
@@ -1591,6 +1629,7 @@ async function prepareAllImages() {
     oval: ovalStampToggle.checked,
     triangle: triangleStampToggle.checked,
   };
+  const copyrightRemoval = copyrightRemovalToggle.checked;
   const output = getOutputOptions();
   const faceGroups = new Map();
   const jobKeys = new Set();
@@ -1598,7 +1637,7 @@ async function prepareAllImages() {
   const jobs = foundCards.flatMap(({ card, query }) => {
     const faces = cardFaces(card);
     const groupKey = faces.length > 1
-      ? preparedFaceGroupKey(card, stampOptions, output)
+      ? preparedFaceGroupKey(card, stampOptions, output, copyrightRemoval)
       : null;
     const faceGroup = groupKey
       ? findPreparedFaceGroup(groupKey) ||
@@ -1613,9 +1652,12 @@ async function prepareAllImages() {
         stampOptions,
         "auto",
         "auto",
+        null,
+        { removal: copyrightRemoval },
       );
       const curveMode = curveModeOverrides.get(autoKey) || "auto";
       const stampMode = stampModeOverrides.get(autoKey) || "auto";
+      const copyrightMode = copyrightModeOverrides.get(autoKey) || "auto";
       const preparedKey = preparedImageKey(
         card,
         face,
@@ -1624,6 +1666,7 @@ async function prepareAllImages() {
         curveMode,
         stampMode,
         output,
+        { removal: copyrightRemoval, mode: copyrightMode },
       );
       if (preparedImageKeys.has(preparedKey) || jobKeys.has(preparedKey)) {
         retained += 1;
@@ -1639,6 +1682,7 @@ async function prepareAllImages() {
         preparedKey,
         curveMode,
         stampMode,
+        copyrightMode,
         container: faceGroup?.faceContainers[faceIndex] || preparedResults,
       }];
     });
@@ -1675,6 +1719,7 @@ async function prepareAllImages() {
       preparedKey,
       curveMode,
       stampMode,
+      copyrightMode,
       container,
     } = jobs[index];
     const prefix = `Preparing ${index + 1} of ${jobs.length}: ${face.name || card.name}`;
@@ -1682,13 +1727,29 @@ async function prepareAllImages() {
     await yieldToBrowser();
 
     try {
-      const { blob, curveEnabled, stampRemoved, backend, baseKey } = await prepareFaceImage({
+      const {
+        blob,
+        curveEnabled,
+        stampRemoved,
+        copyrightRemoved,
+        copyrightAvailable,
+        backend,
+        baseKey,
+      } = await prepareFaceImage({
         card,
         face,
         faceIndex,
         signal,
         output,
-        options: { stampOptions, curveMode, stampMode, faceIndex, ...output },
+        options: {
+          stampOptions,
+          curveMode,
+          stampMode,
+          copyrightRemoval,
+          copyrightMode,
+          faceIndex,
+          ...output,
+        },
         onProgress: (progress) => {
           preparedStatus.textContent = describePrepareProgress(prefix, progress, output);
         },
@@ -1717,6 +1778,10 @@ async function prepareAllImages() {
           curveEnabled,
           stampMode,
           stampRemoved,
+          copyrightRemoval,
+          copyrightMode,
+          copyrightRemoved,
+          copyrightAvailable,
           placeBefore: previousNode,
           baseKey,
         },
@@ -2176,9 +2241,5 @@ window.addEventListener("beforeunload", () => {
 });
 
 loadOutputSettings();
-if (DEBUG) {
-  copyrightDebugOption.hidden = false;
-  copyrightBoxToggle.checked = true;
-}
 loadSearches();
 updateSelectionControls();
