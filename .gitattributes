@@ -1,0 +1,5 @@
+# Model weights and the WebAssembly runtime are binary; never convert line
+# endings or diff them as text.
+*.onnx binary
+*.wasm binary
+*.webp binary

@@ -414,6 +414,50 @@ textarea::placeholder {
   opacity: 0.55;
 }
 
+.output-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  margin-top: 14px;
+}
+
+.output-option {
+  display: grid;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 0.72rem;
+  line-height: 1.4;
+}
+
+.output-select {
+  min-width: min(320px, 100%);
+  min-height: 36px;
+  padding: 5px 8px;
+  border: 1px solid #405166;
+  border-radius: 7px;
+  background: #0d141d;
+  color: #edf1f5;
+  font-size: 0.78rem;
+}
+
+.output-select:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.output-hint {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.72rem;
+  line-height: 1.5;
+}
+
+.output-hint b {
+  color: #f4f6f8;
+  font-weight: 600;
+}
+
 .help-text {
   margin: 15px 0 0;
   color: var(--muted);
@@ -522,7 +566,7 @@ code {
 
 .processing-notes {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
   gap: 12px;
   margin: -2px 0 22px;
 }
@@ -546,6 +590,10 @@ code {
 
 .guide-options {
   margin: 0 0 18px;
+}
+
+.guide-option + .guide-option {
+  margin-top: 12px;
 }
 
 .guide-options p {
@@ -797,6 +845,13 @@ code {
   line-height: 1.4;
 }
 
+.card-result-note {
+  margin: 0 15px 10px;
+  color: var(--gold);
+  font-size: 0.72rem;
+  line-height: 1.4;
+}
+
 .printing-select {
   width: 100%;
   min-width: 0;
@@ -843,18 +898,48 @@ code {
   aspect-ratio: auto;
 }
 
-/* Two 1/8-inch margins within a 63 × 88 mm card plus bleed. */
+/* 1/8-inch bleed plus 1/8-inch safe margin inside MPC's 2.74 × 3.74 in
+   template (75 of 822 × 1122 px at 300 DPI; prepared files keep that ratio). */
 #prepared-section:has(#show-mpc-guides:checked) #prepared-results .card-image-link:has(.card-image)::after {
   content: "";
   position: absolute;
-  inset: 6.73% 9.16%;
+  inset: 6.68% 9.11%;
   border: 2px dotted #ff3535;
   border-radius: 6px;
   pointer-events: none;
 }
 
-#prepared-section:has(#show-mpc-guides:checked) #prepared-results .card-image-link:hover .card-image {
+#prepared-section:has(#show-mpc-guides:checked) #prepared-results .card-image-link:hover .card-image,
+#prepared-section:has(#show-copyright-boxes:checked) #prepared-results .card-image-link:hover .card-image {
   transform: none;
+}
+
+/* Approximate position of the printed copyright notice (preview only). */
+.copyright-marker {
+  position: absolute;
+  display: none;
+  border: 2px solid #ff3535;
+  border-radius: 3px;
+  background: rgb(255 53 53 / 14%);
+  pointer-events: none;
+}
+
+.copyright-marker::before {
+  content: "©";
+  position: absolute;
+  bottom: 100%;
+  left: -2px;
+  padding: 0 4px;
+  border-radius: 3px 3px 0 0;
+  background: #ff3535;
+  color: #fff;
+  font-size: 0.62rem;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+#prepared-section:has(#show-copyright-boxes:checked) .copyright-marker {
+  display: block;
 }
 
 .card-image-link:hover .card-image {

@@ -401,3 +401,58 @@ test("splits batched requests before Scryfall's length and condition limits", as
   assert.equal(identifierCount, 76);
   assert.equal(result.cards.size, 76);
 });
+
+test("falls back to a fuzzy name lookup when an exact name is not found", async () => {
+  const urls = [];
+  const fuzzyMatches = [];
+  const card = await fetchScryfallCard("lightnig bolt", undefined, {
+    storage: null,
+    fetchImpl: async (url) => {
+      urls.push(url);
+      if (url.includes("exact=")) {
+        return response({ object: "error", details: "No card found" }, 404);
+      }
+      return response({ object: "card", name: "Lightning Bolt" }, 200);
+    },
+    onFuzzyMatch: (match) => fuzzyMatches.push(match),
+  });
+
+  assert.equal(card.name, "Lightning Bolt");
+  assert.equal(urls.length, 2);
+  assert.match(urls[0], /cards\/named\?exact=lightnig\+bolt/);
+  assert.match(urls[1], /cards\/named\?fuzzy=lightnig\+bolt/);
+  assert.deepEqual(fuzzyMatches, [{ query: "lightnig bolt", name: "Lightning Bolt" }]);
+});
+
+test("does not fuzzy-match Scryfall search syntax or non-404 failures", async () => {
+  for (const [query, status] of [["t:creature s:zzz", 404], ["Lightning Bolt", 400]]) {
+    let calls = 0;
+    await assert.rejects(
+      fetchScryfallCard(query, undefined, {
+        storage: null,
+        fetchImpl: async () => {
+          calls += 1;
+          return response({ object: "error", details: "Nope" }, status);
+        },
+      }),
+      /Nope/,
+    );
+    assert.equal(calls, 1);
+  }
+});
+
+test("reports when a Scryfall search matches more than one card", async () => {
+  const matches = [];
+  const card = await fetchScryfallCard("s:mh3 t:creature", undefined, {
+    storage: null,
+    fetchImpl: async () => response({
+      object: "list",
+      total_cards: 87,
+      data: [{ object: "card", name: "First" }, { object: "card", name: "Second" }],
+    }, 200),
+    onMultipleMatches: ({ query, total }) => matches.push({ query, total }),
+  });
+
+  assert.equal(card.name, "First");
+  assert.deepEqual(matches, [{ query: "s:mh3 t:creature", total: 87 }]);
+});

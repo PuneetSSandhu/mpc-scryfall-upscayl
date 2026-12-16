@@ -1,17 +1,27 @@
 "use strict";
 
 import {
-  extendAndUpscale,
-} from "./image-processing.js?v=58";
+  applyCardMasks,
+  prepareCardImage,
+  RESIZE_ONLY,
+} from "./image-processing.js?v=63";
+import { AI_UPSCALERS, DEFAULT_UPSCALER } from "./ai-upscaler.mjs?v=1";
+import {
+  DEFAULT_OUTPUT_DPI,
+  MPC_MINIMUM_DPI,
+  OUTPUT_DPI_OPTIONS,
+  outputSize,
+} from "./print-geometry.mjs?v=3";
+import { copyrightRegionInTemplate } from "./copyright-region.mjs?v=1";
 import {
   isSecretLairCard,
   isExtendedArtCard,
   supportsSecurityStampRemoval,
-} from "./security-stamp.mjs?v=8";
+} from "./security-stamp.mjs?v=9";
 import {
   preparedFaceGroupKey,
   preparedImageKey,
-} from "./prepared-image-key.mjs?v=3";
+} from "./prepared-image-key.mjs?v=4";
 import {
   makePrintingQuery,
   parseDeckText,
@@ -23,9 +33,11 @@ import {
   fetchScryfallPrintings,
   getBatchablePrintingQueries,
   ScryfallFetchError,
-} from "./scryfall-client.mjs?v=12";
+} from "./scryfall-client.mjs?v=13";
 
 const STORAGE_KEY = "mpc-scryfall-library-searches-v1";
+const OUTPUT_SETTINGS_KEY = "mpc-scryfall-output-settings-v1";
+const WORKER_IDLE_TIMEOUT_MS = 300000;
 const RATE_LIMIT_DELAY_MS = 750;
 const DOWNLOAD_INTERVAL_MS = 600;
 
@@ -38,6 +50,17 @@ const stampTypeOptions = document.querySelector("#stamp-types");
 const ovalStampToggle = document.querySelector("#remove-oval-stamp");
 const triangleStampToggle = document.querySelector("#remove-triangle-stamp");
 const cancelButton = document.querySelector("#cancel-button");
+const upscalerSelect = document.querySelector("#upscaler-select");
+const outputDpiSelect = document.querySelector("#output-dpi-select");
+const copyrightDebugOption = document.querySelector("#copyright-debug-option");
+const copyrightBoxToggle = document.querySelector("#show-copyright-boxes");
+
+// Debug features are enabled by opening the page with ?debug (or ?debug=1);
+// ?debug=0 or no parameter leaves them off.
+const DEBUG = (() => {
+  const value = new URLSearchParams(window.location.search).get("debug");
+  return value !== null && !["0", "false", "off"].includes(value.toLowerCase());
+})();
 const importInput = document.querySelector("#import-file");
 const exportButton = document.querySelector("#export-button");
 const results = document.querySelector("#results");
@@ -59,6 +82,9 @@ let cachedSearchKey = null;
 let nextScryfallRequestAt = 0;
 const outputUrls = new Set();
 const outputBlobs = new Map();
+// Unmasked upscaled image of each prepared face, keyed by baseImageKey(), so
+// the curve and stamp options can be redrawn without upscaling again.
+const baseImages = new Map();
 const selectedOutputs = new Map();
 const preparedImageKeys = new Set();
 const curveModeOverrides = new Map();
@@ -117,6 +143,8 @@ function updateQueryCount() {
   searchButton.disabled = count === 0 || activeController !== null;
   prepareButton.disabled = foundCards.length === 0 || activeController !== null;
   stampRemovalToggle.disabled = activeController !== null;
+  upscalerSelect.disabled = activeController !== null;
+  outputDpiSelect.disabled = activeController !== null;
   stampTypeOptions.disabled =
     !stampRemovalToggle.checked || activeController !== null;
   exportButton.disabled = count === 0 || activeController !== null;
@@ -179,6 +207,50 @@ function loadSearches() {
     setStatus(`Could not load the saved list: ${error.message}`, "error");
   }
   updateQueryCount();
+}
+
+function getOutputOptions() {
+  const dpi = Number(outputDpiSelect.value);
+  return {
+    upscaler: upscalerSelect.value,
+    dpi: OUTPUT_DPI_OPTIONS.includes(dpi) ? dpi : DEFAULT_OUTPUT_DPI,
+  };
+}
+
+function saveOutputSettings() {
+  try {
+    localStorage.setItem(OUTPUT_SETTINGS_KEY, JSON.stringify(getOutputOptions()));
+  } catch {
+    // Settings still apply to this visit when storage is unavailable.
+  }
+}
+
+function loadOutputSettings() {
+  let saved = {};
+  try {
+    saved = JSON.parse(localStorage.getItem(OUTPUT_SETTINGS_KEY) || "{}") || {};
+  } catch {
+    saved = {};
+  }
+  const upscaler =
+    saved.upscaler === RESIZE_ONLY || AI_UPSCALERS[saved.upscaler]
+      ? saved.upscaler
+      : DEFAULT_UPSCALER;
+  const dpi = OUTPUT_DPI_OPTIONS.includes(saved.dpi) ? saved.dpi : DEFAULT_OUTPUT_DPI;
+  upscalerSelect.value = upscaler;
+  outputDpiSelect.value = String(dpi);
+}
+
+function describeOutput({ upscaler, dpi, backend }) {
+  const { width, height } = outputSize(dpi);
+  const method = upscaler === RESIZE_ONLY
+    ? "Standard resize (no AI)"
+    // At MPC's minimum the output is Scryfall's own resolution, so the AI pass
+    // sharpens the card without enlarging it.
+    : `${dpi > MPC_MINIMUM_DPI ? "AI upscaled" : "AI enhanced"} · ` +
+      `${AI_UPSCALERS[upscaler]?.label || upscaler}` +
+      (backend === "webgpu" ? " · GPU" : backend === "wasm" ? " · CPU" : "");
+  return `${method} · ${dpi} DPI · ${width} × ${height} px`;
 }
 
 function findCard(query, signal, options = {}) {
@@ -296,6 +368,7 @@ function clearRemovalHistory() {
   }
   undoStack.length = 0;
   redoStack.length = 0;
+  pruneBaseImages();
 }
 
 function detachPreparedCard(cardId) {
@@ -573,7 +646,7 @@ function makeFaceFlipButton(card, faceCount, onFlip) {
   return button;
 }
 
-function makeCardResult(card, query) {
+function makeCardResult(card, query, note = "") {
   const article = document.createElement("article");
   article.className = "card-result";
   article.dataset.cardId = card.id;
@@ -591,6 +664,7 @@ function makeCardResult(card, query) {
     makeRemoveButton(card, card.name || query, () => ({ query, article })),
   );
   article.append(header);
+  if (note) appendText(article, "p", "card-result-note", note);
   article.append(makePrintingSelector(card, query, article));
 
   const faces = cardFaces(card);
@@ -676,6 +750,7 @@ function clearPreparedResults() {
   for (const url of outputUrls) URL.revokeObjectURL(url);
   outputUrls.clear();
   outputBlobs.clear();
+  baseImages.clear();
   selectedOutputs.clear();
   preparedImageKeys.clear();
   curveModeOverrides.clear();
@@ -706,10 +781,8 @@ function removePreparedPrinting(cardId) {
     removed += 1;
   }
 
-  for (const group of preparedResults.querySelectorAll(".double-face-card")) {
-    if (group.querySelector(".card-result")) continue;
-    group.remove();
-  }
+  removeEmptyFaceGroups();
+  pruneBaseImages();
   if (removed > 0) {
     preparedSection.hidden = preparedResults.childElementCount === 0;
     preparedStatus.textContent =
@@ -735,12 +808,10 @@ function reconcilePreparedResults(queries) {
     removed += 1;
   }
 
-  for (const group of preparedResults.querySelectorAll(".double-face-card")) {
-    if (group.querySelector(".card-result")) continue;
-    group.remove();
-  }
+  removeEmptyFaceGroups();
   if (removed === 0) return 0;
 
+  pruneBaseImages();
   preparedSection.hidden = preparedResults.childElementCount === 0;
   preparedStatus.textContent =
     `Removed ${removed} prepared ${removed === 1 ? "image" : "images"} ` +
@@ -756,12 +827,13 @@ function safeFileName(value) {
     .trim();
 }
 
-function makeOutputName(card, faceIndex, faceCount) {
+function makeOutputName(card, faceIndex, faceCount, { upscaler, dpi }) {
   const cardName = (card.name || "card").replaceAll("//", "&");
   const facePart = faceCount > 1 ? `#${faceSideName(faceIndex).toLowerCase().replace(" ", "")}` : "";
+  const method = upscaler === RESIZE_ONLY ? "resize" : "ai";
   return safeFileName(
     `${cardName}#${(card.set || "unknown").toUpperCase()}#${card.collector_number || "card"}` +
-      `${facePart}#cornerart-edge-v7.png`,
+      `${facePart}#${dpi}dpi-${method}.png`,
   );
 }
 
@@ -800,17 +872,20 @@ function appendPreparedImage(
   preparedKey,
   {
     stampOptions,
+    output,
     curveMode = "auto",
     curveEnabled = curveMode === "on",
     stampMode = "auto",
     stampRemoved = stampMode === "on",
     insertBefore = null,
+    placeBefore = null,
+    baseKey = null,
   } = {},
 ) {
   const url = URL.createObjectURL(blob);
   outputUrls.add(url);
   outputBlobs.set(url, blob);
-  const fileName = makeOutputName(card, faceIndex, faceCount);
+  const fileName = makeOutputName(card, faceIndex, faceCount, output);
   const imageName = face.name || card.name;
 
   const article = document.createElement("article");
@@ -818,6 +893,8 @@ function appendPreparedImage(
   article.dataset.preparedCardId = card.id;
   article.dataset.preparedQuery = query;
   article.dataset.preparedImageKey = preparedKey;
+  article.dataset.preparedFaceIndex = String(faceIndex);
+  if (baseKey) article.dataset.baseImageKey = baseKey;
   article.dataset.curveMode = curveMode;
   article.dataset.curveEnabled = String(curveEnabled);
   article.dataset.stampMode = stampMode;
@@ -838,6 +915,7 @@ function appendPreparedImage(
     header.append(makePreparedRemoveButton(card, () => article));
   }
   article.append(header);
+  appendText(article, "p", "card-result-note prepared-output", describeOutput(output));
 
   const facePanel = document.createElement("div");
   facePanel.className = "face-panel";
@@ -856,7 +934,8 @@ function appendPreparedImage(
   const artist = face.artist || card.artist;
   const artistCredit = artist ? `Artist: ${artist}` : "Artist credit unavailable";
   image.src = url;
-  image.alt = `Extended and 2× upscaled image of ${imageName}; ${artistCredit}`;
+  image.alt = `${output.upscaler === RESIZE_ONLY ? "Resized" : "AI-upscaled"} ` +
+    `${output.dpi} DPI print image of ${imageName}; ${artistCredit}`;
   image.loading = "eager";
   image.decoding = "async";
   image.addEventListener(
@@ -870,6 +949,20 @@ function appendPreparedImage(
     { once: true },
   );
   imageLink.append(image);
+  // Debug only: preview marker over the printed copyright notice, to check
+  // the per-frame positions. The exported file is untouched.
+  const copyrightBox = DEBUG ? copyrightRegionInTemplate(card) : null;
+  if (copyrightBox) {
+    // CSSOM properties are allowed by the page CSP.
+    const marker = document.createElement("span");
+    marker.className = "copyright-marker";
+    marker.setAttribute("aria-hidden", "true");
+    marker.style.left = `${(copyrightBox.x * 100).toFixed(3)}%`;
+    marker.style.top = `${(copyrightBox.y * 100).toFixed(3)}%`;
+    marker.style.width = `${(copyrightBox.width * 100).toFixed(3)}%`;
+    marker.style.height = `${(copyrightBox.height * 100).toFixed(3)}%`;
+    imageLink.append(marker);
+  }
   facePanel.append(imageLink);
   article.append(facePanel);
 
@@ -916,6 +1009,7 @@ function appendPreparedImage(
         faceIndex,
         faceCount,
         stampOptions,
+        output,
         curveMode: enabled ? "on" : "off",
       }),
     ));
@@ -934,6 +1028,7 @@ function appendPreparedImage(
         faceIndex,
         faceCount,
         stampOptions,
+        output,
         stampMode: enabled ? "on" : "off",
       }),
     ));
@@ -984,17 +1079,37 @@ function appendPreparedImage(
   });
   footer.append(download);
   article.append(footer);
-  appendPreparedItem(container, article, insertBefore);
+  appendPreparedItem(container, article, insertBefore, placeBefore);
   updateSelectionControls();
   return article;
 }
 
-function appendPreparedItem(container, item, insertBefore = null) {
+// `placeBefore` positions a new top-level prepared item (a card, or the group
+// holding a double-faced card) in the prepared list, e.g. where an older
+// version of the same card was.
+function appendPreparedItem(container, item, insertBefore = null, placeBefore = null) {
+  const anchor = placeBefore?.parentNode === preparedResults ? placeBefore : null;
   if (container !== preparedResults) {
     const group = container.parentElement;
-    if (group && !group.isConnected) preparedResults.append(group);
+    if (group && !group.isConnected) preparedResults.insertBefore(group, anchor);
+    container.insertBefore(item, insertBefore);
+    return;
   }
-  container.insertBefore(item, insertBefore);
+  container.insertBefore(item, insertBefore || anchor);
+}
+
+function findPreparedFaces(cardId, faceIndex) {
+  return [...preparedResults.querySelectorAll(".card-result")].filter(
+    (article) =>
+      article.dataset.preparedCardId === cardId &&
+      article.dataset.preparedFaceIndex === String(faceIndex),
+  );
+}
+
+function removeEmptyFaceGroups() {
+  for (const group of preparedResults.querySelectorAll(".double-face-card")) {
+    if (!group.querySelector(".card-result")) group.remove();
+  }
 }
 
 function removePreparedArticle(article) {
@@ -1018,6 +1133,7 @@ async function reprocessPreparedImage({
   faceIndex,
   faceCount,
   stampOptions,
+  output,
   curveMode,
   stampMode,
 }) {
@@ -1042,6 +1158,7 @@ async function reprocessPreparedImage({
     stampOptions,
     nextCurveMode,
     nextStampMode,
+    output,
   );
   const imageName = face.name || card.name;
   const wasSelected = article.dataset.selected === "true";
@@ -1050,22 +1167,31 @@ async function reprocessPreparedImage({
   const { signal } = activeController;
   curveModeOverrides.set(autoKey, nextCurveMode);
   stampModeOverrides.set(autoKey, nextStampMode);
+  cancelButton.hidden = false;
   preparedStatus.textContent = `Updating image options for ${imageName}…`;
   updateSelectionControls();
   updateQueryCount();
 
   try {
-    const imageUrl = face.image_uris?.png || face.image_uris?.large;
-    if (!imageUrl) throw new Error("Scryfall did not provide an original image.");
-    const { blob, curveEnabled, stampRemoved } = await processImageInBrowser(
-      imageUrl,
+    const prefix = `Updating image options for ${imageName}`;
+    const { blob, curveEnabled, stampRemoved, backend, baseKey } = await prepareFaceImage({
       card,
-      signal,
-      stampOptions,
-      nextCurveMode,
-      nextStampMode,
+      face,
       faceIndex,
-    );
+      signal,
+      output,
+      options: {
+        stampOptions,
+        curveMode: nextCurveMode,
+        stampMode: nextStampMode,
+        faceIndex,
+        upscaler: output.upscaler,
+        dpi: output.dpi,
+      },
+      onProgress: (progress) => {
+        preparedStatus.textContent = describePrepareProgress(prefix, progress, output);
+      },
+    });
     if (signal.aborted) {
       throw new DOMException("Image processing cancelled.", "AbortError");
     }
@@ -1081,10 +1207,12 @@ async function reprocessPreparedImage({
       preparedKey,
       {
         stampOptions,
+        output: { ...output, backend },
         curveMode: nextCurveMode,
         curveEnabled,
         stampMode: nextStampMode,
         stampRemoved,
+        baseKey,
       },
     );
     article.replaceWith(replacement);
@@ -1119,6 +1247,8 @@ async function reprocessPreparedImage({
     }
   } finally {
     activeController = null;
+    cancelButton.hidden = true;
+    pruneBaseImages();
     updateSelectionControls();
     updateQueryCount();
   }
@@ -1285,101 +1415,168 @@ function appendPreparedError(label, error, container = preparedResults) {
   appendPreparedItem(container, item);
 }
 
-function canvasToBlob(canvas) {
-  if (typeof canvas.convertToBlob === "function") {
-    return canvas.convertToBlob({ type: "image/png" });
-  }
+let imageWorker = null;
+let nextImageJobId = 1;
 
-  return new Promise((resolve, reject) => {
-    canvas.toBlob((blob) => {
-      if (blob) resolve(blob);
-      else reject(new Error("The browser could not encode the processed image."));
-    }, "image/png");
-  });
+function stopImageWorker() {
+  imageWorker?.terminate();
+  imageWorker = null;
 }
 
-function processImageInBrowser(
-  imageUrl,
-  card,
-  signal,
-  stampOptions,
-  curveMode = "auto",
-  stampMode = "auto",
-  faceIndex = 0,
-) {
-  if (typeof Worker !== "function" || typeof OffscreenCanvas !== "function") {
-    return extendAndUpscale(imageUrl, card, {
-      signal,
-      stampOptions,
-      curveMode,
-      stampMode,
-      faceIndex,
-    }).then(async (canvas) => ({
-      blob: await canvasToBlob(canvas),
-      curveEnabled: canvas.curveEnabled,
-      stampRemoved: canvas.stampRemoved,
-    }));
+function describePrepareProgress(prefix, progress, output) {
+  const { width, height } = outputSize(output.dpi);
+  switch (progress.phase) {
+    case "downloading":
+      return `${prefix}: downloading the Scryfall scan…`;
+    case "loading-model":
+      return `${prefix}: loading the AI upscaler (the first use downloads about 36 MB)…`;
+    case "upscaling": {
+      const percent = Math.round((progress.completed / Math.max(1, progress.total)) * 100);
+      const device = progress.backend === "webgpu"
+        ? "on the GPU"
+        : "on the CPU; this browser has no WebGPU, so this is slow";
+      return `${prefix}: AI upscaling ${percent}% ${device}…`;
+    }
+    case "finishing":
+      return `${prefix}: sizing to ${width} × ${height} px and saving as PNG…`;
+    case "masking":
+      return `${prefix}: redrawing the curve and stamp options (no upscaling needed)…`;
+    default:
+      return `${prefix}…`;
   }
+}
+
+const canUseImageWorker = () =>
+  typeof Worker === "function" && typeof OffscreenCanvas === "function";
+
+// Card images are prepared in one long-lived module worker so the AI model is
+// loaded once. Cancelling terminates the worker; the next job starts a new one.
+function processImageInBrowser(imageUrl, card, signal, options, onProgress) {
+  if (!canUseImageWorker()) {
+    if (options.upscaler !== RESIZE_ONLY) {
+      return Promise.reject(new Error(
+        "AI upscaling needs a browser with module workers and OffscreenCanvas " +
+          "(current Chrome, Edge, Firefox or Safari). Choose Standard resize instead.",
+      ));
+    }
+    return prepareCardImage(imageUrl, card, { ...options, signal, onProgress });
+  }
+  return runImageJob({ type: "prepare", imageUrl, card, options }, signal, onProgress);
+}
+
+function applyMasksInBrowser(base, card, signal, options) {
+  if (!canUseImageWorker()) {
+    return applyCardMasks(base.blob, card, base.maskInfo, options);
+  }
+  return runImageJob(
+    { type: "mask", baseBlob: base.blob, card, maskInfo: base.maskInfo, options },
+    signal,
+  );
+}
+
+const baseImageKey = (card, faceIndex, { upscaler, dpi }) =>
+  JSON.stringify([card.id, faceIndex, upscaler, dpi]);
+
+// Prepares one face. When this face was already upscaled with the same
+// upscaler and DPI, only the curve and stamp options are redrawn.
+async function prepareFaceImage({ card, face, faceIndex, signal, options, output, onProgress }) {
+  const key = baseImageKey(card, faceIndex, output);
+  const base = baseImages.get(key);
+  if (base) {
+    onProgress?.({ phase: "masking" });
+    const result = await applyMasksInBrowser(base, card, signal, options);
+    return { ...result, backend: base.backend, baseKey: key };
+  }
+  const imageUrl = face.image_uris?.png || face.image_uris?.large;
+  if (!imageUrl) throw new Error("Scryfall did not provide an original image.");
+  const result = await processImageInBrowser(imageUrl, card, signal, options, onProgress);
+  baseImages.set(key, {
+    blob: result.baseBlob,
+    maskInfo: result.maskInfo,
+    backend: result.backend,
+  });
+  return { ...result, baseKey: key };
+}
+
+// Drops cached upscales that no prepared face (shown, or held for undo) uses.
+function pruneBaseImages() {
+  const roots = [preparedResults];
+  for (const entry of undoStack) {
+    for (const { node } of entry.prepared?.nodes || []) roots.push(node);
+  }
+  const inUse = new Set();
+  for (const root of roots) {
+    if (root.dataset?.baseImageKey) inUse.add(root.dataset.baseImageKey);
+    for (const article of root.querySelectorAll("[data-base-image-key]")) {
+      inUse.add(article.dataset.baseImageKey);
+    }
+  }
+  for (const key of baseImages.keys()) {
+    if (!inUse.has(key)) baseImages.delete(key);
+  }
+}
+
+function runImageJob(job, signal, onProgress) {
+  imageWorker ??= new Worker(new URL("./image-worker.js?v=63", import.meta.url), {
+    type: "module",
+  });
+  const worker = imageWorker;
+  const id = nextImageJobId;
+  nextImageJobId += 1;
 
   return new Promise((resolve, reject) => {
-    const worker = new Worker(new URL("./image-worker.js?v=58", import.meta.url), {
-      type: "module",
-    });
     let settled = false;
-    const timeoutId = window.setTimeout(() => {
-      finish(
-        reject,
-        new Error("Image processing timed out. Cancel and retry, or reload the page."),
-      );
-    }, 180000);
-    const cleanup = () => {
-      window.clearTimeout(timeoutId);
-      signal.removeEventListener("abort", onAbort);
-      worker.terminate();
-    };
+    let timeoutId;
     const finish = (callback, value) => {
       if (settled) return;
       settled = true;
-      cleanup();
+      window.clearTimeout(timeoutId);
+      signal.removeEventListener("abort", onAbort);
+      worker.removeEventListener("message", onMessage);
+      worker.removeEventListener("error", onError);
       callback(value);
     };
-    const onAbort = () =>
+    const resetTimeout = () => {
+      window.clearTimeout(timeoutId);
+      timeoutId = window.setTimeout(() => {
+        stopImageWorker();
+        finish(
+          reject,
+          new Error("Image processing stopped responding. Try again, or choose Standard resize."),
+        );
+      }, WORKER_IDLE_TIMEOUT_MS);
+    };
+    const onAbort = () => {
+      stopImageWorker();
       finish(reject, new DOMException("Image processing cancelled.", "AbortError"));
+    };
+    const onMessage = (event) => {
+      const message = event.data;
+      if (message?.id !== id) return;
+      if (message.type === "progress") {
+        resetTimeout();
+        onProgress?.(message.progress);
+      } else if (message.ok) {
+        finish(resolve, message.result);
+      } else {
+        finish(reject, new Error(message.error));
+      }
+    };
+    const onError = (event) => {
+      event.preventDefault();
+      stopImageWorker();
+      finish(reject, new Error(event.message || "Image processing worker failed."));
+    };
 
-    worker.addEventListener(
-      "message",
-      (event) => {
-        if (event.data.ok) {
-          finish(resolve, {
-            blob: event.data.blob,
-            curveEnabled: event.data.curveEnabled,
-            stampRemoved: event.data.stampRemoved,
-          });
-        } else {
-          finish(reject, new Error(event.data.error));
-        }
-      },
-      { once: true },
-    );
-    worker.addEventListener(
-      "error",
-      (event) =>
-        finish(reject, new Error(event.message || "Image processing worker failed.")),
-      { once: true },
-    );
+    worker.addEventListener("message", onMessage);
+    worker.addEventListener("error", onError);
     signal.addEventListener("abort", onAbort, { once: true });
-
-    if (signal.aborted) onAbort();
-    else {
-      worker.postMessage({
-        imageUrl,
-        card,
-        stampOptions,
-        curveMode,
-        stampMode,
-        faceIndex,
-      });
+    if (signal.aborted) {
+      onAbort();
+      return;
     }
+    resetTimeout();
+    worker.postMessage({ id, ...job });
   });
 }
 
@@ -1394,13 +1591,14 @@ async function prepareAllImages() {
     oval: ovalStampToggle.checked,
     triangle: triangleStampToggle.checked,
   };
+  const output = getOutputOptions();
   const faceGroups = new Map();
   const jobKeys = new Set();
   let retained = 0;
   const jobs = foundCards.flatMap(({ card, query }) => {
     const faces = cardFaces(card);
     const groupKey = faces.length > 1
-      ? preparedFaceGroupKey(card, stampOptions)
+      ? preparedFaceGroupKey(card, stampOptions, output)
       : null;
     const faceGroup = groupKey
       ? findPreparedFaceGroup(groupKey) ||
@@ -1425,6 +1623,7 @@ async function prepareAllImages() {
         stampOptions,
         curveMode,
         stampMode,
+        output,
       );
       if (preparedImageKeys.has(preparedKey) || jobKeys.has(preparedKey)) {
         retained += 1;
@@ -1464,6 +1663,7 @@ async function prepareAllImages() {
 
   let completed = 0;
   let failed = 0;
+  let usedCpu = false;
   for (let index = 0; index < jobs.length; index += 1) {
     if (signal.aborted) break;
     const {
@@ -1477,24 +1677,31 @@ async function prepareAllImages() {
       stampMode,
       container,
     } = jobs[index];
-    preparedStatus.textContent =
-      `Preparing ${index + 1} of ${jobs.length}: ${face.name || card.name}`;
+    const prefix = `Preparing ${index + 1} of ${jobs.length}: ${face.name || card.name}`;
+    preparedStatus.textContent = `${prefix}…`;
     await yieldToBrowser();
 
     try {
-      const imageUrl = face.image_uris?.png || face.image_uris?.large;
-      if (!imageUrl) throw new Error("Scryfall did not provide an original image.");
-      const { blob, curveEnabled, stampRemoved } = await processImageInBrowser(
-        imageUrl,
+      const { blob, curveEnabled, stampRemoved, backend, baseKey } = await prepareFaceImage({
         card,
-        signal,
-        stampOptions,
-        curveMode,
-        stampMode,
+        face,
         faceIndex,
-      );
+        signal,
+        output,
+        options: { stampOptions, curveMode, stampMode, faceIndex, ...output },
+        onProgress: (progress) => {
+          preparedStatus.textContent = describePrepareProgress(prefix, progress, output);
+        },
+      });
       if (signal.aborted) break;
-      appendPreparedImage(
+      if (backend === "wasm") usedCpu = true;
+      // An earlier version of this face (other settings) is replaced in place.
+      const previous = findPreparedFaces(card.id, faceIndex).filter(
+        (article) => article.dataset.preparedImageKey !== preparedKey,
+      );
+      const previousNode = previous[0]?.closest(".double-face-card") || previous[0] || null;
+      const wasSelected = previous.some((article) => article.dataset.selected === "true");
+      const article = appendPreparedImage(
         card,
         query,
         face,
@@ -1505,12 +1712,18 @@ async function prepareAllImages() {
         preparedKey,
         {
           stampOptions,
+          output: { ...output, backend },
           curveMode,
           curveEnabled,
           stampMode,
           stampRemoved,
+          placeBefore: previousNode,
+          baseKey,
         },
       );
+      for (const stale of previous) removePreparedArticle(stale);
+      removeEmptyFaceGroups();
+      if (wasSelected) article.querySelector(".selection-button").applySelection(true);
       completed += 1;
     } catch (error) {
       if (error.name === "AbortError") break;
@@ -1534,17 +1747,23 @@ async function prepareAllImages() {
 
   activeController = null;
   cancelButton.hidden = true;
+  pruneBaseImages();
   updateSelectionControls();
   updateQueryCount();
+  const cpuMessage = usedCpu
+    ? " AI upscaling ran on the CPU because this browser does not offer WebGPU; " +
+      "current Chrome, Edge and Safari use the GPU and are much faster."
+    : "";
   if (signal.aborted) {
     preparedStatus.textContent = `Cancelled. ${completed} prepared, ${failed} failed.`;
   } else if (failed > 0) {
-    preparedStatus.textContent = `Finished: ${completed} prepared, ${failed} failed.`;
+    preparedStatus.textContent =
+      `Finished: ${completed} prepared, ${failed} failed.${cpuMessage}`;
   } else {
     const retainedMessage = retained > 0 ? ` ${retained} already prepared.` : "";
     preparedStatus.textContent =
-      `Finished: ${completed} ${completed === 1 ? "image" : "images"} prepared.` +
-      retainedMessage;
+      `Finished: ${completed} ${completed === 1 ? "image" : "images"} prepared ` +
+      `(${describeOutput(output)}).${retainedMessage}${cpuMessage}`;
   }
 }
 
@@ -1657,6 +1876,9 @@ async function searchCards() {
   let batchResults = new Map();
   let batchErrors = new Map();
   let batchStopped = false;
+  const matchNotes = new Map();
+  let fuzzyMatches = 0;
+  let broadSearches = 0;
   updateSearchProgress(found, queries.length, true);
   setStatus(
     isResuming
@@ -1752,6 +1974,21 @@ async function searchCards() {
                 );
               },
               beforeFetch: waitForScryfallRequest,
+              onFuzzyMatch: ({ name }) => {
+                fuzzyMatches += 1;
+                matchNotes.set(
+                  query,
+                  `No exact name match for “${query}”; using the closest match, ${name}.`,
+                );
+              },
+              onMultipleMatches: ({ total }) => {
+                broadSearches += 1;
+                matchNotes.set(
+                  query,
+                  `This search matched ${total} cards; only the first is used. ` +
+                    "Narrow the search to choose a different card.",
+                );
+              },
             });
         const duplicateCard = foundCards.some(
           (result) => result.card.id === card.id,
@@ -1763,7 +2000,7 @@ async function searchCards() {
         }
         foundCards.push({ card, query });
         completedQueries.add(query);
-        results.append(makeCardResult(card, query));
+        results.append(makeCardResult(card, query, matchNotes.get(query)));
         found += 1;
         updateSearchProgress(found + failed, queries.length);
       } catch (error) {
@@ -1791,6 +2028,12 @@ async function searchCards() {
     (duplicateCards
       ? ` Removed ${duplicateCards} duplicate resolved ${duplicateCards === 1 ? "card" : "cards"}; each printing is prepared once.`
       : "") +
+    (fuzzyMatches
+      ? ` ${fuzzyMatches} name(s) had no exact match and used the closest card; check them below.`
+      : "") +
+    (broadSearches
+      ? ` ${broadSearches} search(es) matched several cards and used only the first.`
+      : "") +
     (cacheHits ? ` Used ${cacheHits} cached card result(s).` : "") +
     (cacheWarning ? ` ${cacheWarning}` : "");
   if (stopReason instanceof ScryfallFetchError) {
@@ -1805,7 +2048,11 @@ async function searchCards() {
   } else {
     setStatus(
       `Finished: ${found} ${found === 1 ? "card" : "cards"} found.${finalSearchNote}`,
-      sanitized.skippedLines?.length ? "error" : sanitized.setOnlyCount ? "info" : "success",
+      sanitized.skippedLines?.length
+        ? "error"
+        : sanitized.setOnlyCount || fuzzyMatches || broadSearches
+          ? "info"
+          : "success",
     );
   }
   if (found === 0 && failed === 0) appendEmptyState();
@@ -1849,6 +2096,8 @@ queryInput.addEventListener("input", () => {
 searchButton.addEventListener("click", searchCards);
 prepareButton.addEventListener("click", prepareAllImages);
 stampRemovalToggle.addEventListener("change", updateQueryCount);
+upscalerSelect.addEventListener("change", saveOutputSettings);
+outputDpiSelect.addEventListener("change", saveOutputSettings);
 selectAllButton.addEventListener("click", toggleSelectAllOutputs);
 downloadAllButton.addEventListener("click", downloadAllImages);
 cancelButton.addEventListener("click", () => activeController?.abort());
@@ -1926,5 +2175,10 @@ window.addEventListener("beforeunload", () => {
   for (const url of outputUrls) URL.revokeObjectURL(url);
 });
 
+loadOutputSettings();
+if (DEBUG) {
+  copyrightDebugOption.hidden = false;
+  copyrightBoxToggle.checked = true;
+}
 loadSearches();
 updateSelectionControls();

@@ -67,12 +67,33 @@ function waitForRetry(milliseconds, signal) {
   });
 }
 
+function isSearchSyntax(query) {
+  return /[:=<>]/.test(query);
+}
+
 function makeSearchUrl(query) {
-  const path = /[:=]/.test(query) ? "/cards/search" : "/cards/named";
   const params = new URLSearchParams();
-  params.set(path.endsWith("/search") ? "q" : "exact", query);
-  if (path.endsWith("/search")) params.set("unique", "cards");
-  return `${API_ROOT}${path}?${params.toString()}`;
+  if (isSearchSyntax(query)) {
+    params.set("q", query);
+    params.set("unique", "cards");
+    return `${API_ROOT}/cards/search?${params.toString()}`;
+  }
+  params.set("exact", query);
+  return `${API_ROOT}/cards/named?${params.toString()}`;
+}
+
+function makeFuzzyNamedUrl(query) {
+  const params = new URLSearchParams();
+  params.set("fuzzy", query);
+  return `${API_ROOT}/cards/named?${params.toString()}`;
+}
+
+class ScryfallResponseError extends Error {
+  constructor(message, status) {
+    super(message);
+    this.name = "ScryfallResponseError";
+    this.status = status;
+  }
 }
 
 async function fetchScryfallJson(
@@ -140,7 +161,10 @@ async function fetchScryfallJson(
     }
 
     if (!response.ok) {
-      throw new Error(data.details || `Scryfall request failed (${response.status}).`);
+      throw new ScryfallResponseError(
+        data.details || `Scryfall request failed (${response.status}).`,
+        response.status,
+      );
     }
 
     return data;
@@ -266,6 +290,8 @@ export async function fetchScryfallCard(
     storage,
     now = Date.now,
     beforeFetch = async () => {},
+    onFuzzyMatch = () => {},
+    onMultipleMatches = () => {},
   } = options;
   const cacheStorage = getCacheStorage(storage, onCacheError);
   const cachedCard = readCachedCard(query, cacheStorage, now(), onCacheError);
@@ -274,15 +300,24 @@ export async function fetchScryfallCard(
     return cachedCard;
   }
 
-  const data = await fetchScryfallJson(makeSearchUrl(query), signal, {
-    fetchImpl,
-    wait,
-    onRetry,
-    beforeFetch,
-  });
+  const fetchOptions = { fetchImpl, wait, onRetry, beforeFetch };
+  let data;
+  try {
+    data = await fetchScryfallJson(makeSearchUrl(query), signal, fetchOptions);
+  } catch (error) {
+    // A plain name that is not an exact match (typo, partial name, missing
+    // punctuation) gets one more chance through Scryfall's fuzzy matcher.
+    if (isSearchSyntax(query) || error.status !== 404) throw error;
+    data = await fetchScryfallJson(makeFuzzyNamedUrl(query), signal, fetchOptions);
+    if (data.object === "card") onFuzzyMatch({ query, name: data.name });
+  }
   if (data.object === "list") {
     const firstCard = data.data?.[0];
     if (!firstCard) throw new Error("Scryfall returned no matching cards.");
+    const total = Number.isFinite(data.total_cards)
+      ? data.total_cards
+      : data.data.length;
+    if (total > 1) onMultipleMatches({ query, total, card: firstCard });
     writeCachedCard(query, firstCard, cacheStorage, now(), onCacheError);
     return firstCard;
   }

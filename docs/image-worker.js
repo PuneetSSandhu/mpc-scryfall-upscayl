@@ -1,30 +1,25 @@
-import { extendAndUpscale } from "./image-processing.js?v=58";
+import { applyCardMasks, prepareCardImage } from "./image-processing.js?v=63";
 
+// One long-lived worker prepares every card, so the AI model and its GPU
+// shaders load once per page instead of once per image. Jobs arrive one at a
+// time; cancelling a job terminates the worker.
+//   { type: "prepare", imageUrl, card, options }: the full pipeline.
+//   { type: "mask", baseBlob, card, maskInfo, options }: only the curve and
+//     stamp options, on an image a "prepare" job already upscaled.
 self.addEventListener("message", async (event) => {
+  const { id, type = "prepare", card, options } = event.data;
   try {
-    const {
-      imageUrl,
-      card,
-      stampOptions,
-      curveMode,
-      stampMode,
-      faceIndex,
-    } = event.data;
-    const canvas = await extendAndUpscale(imageUrl, card, {
-      stampOptions,
-      curveMode,
-      stampMode,
-      faceIndex,
-    });
-    const blob = await canvas.convertToBlob({ type: "image/png" });
-    self.postMessage({
-      ok: true,
-      blob,
-      curveEnabled: canvas.curveEnabled,
-      stampRemoved: canvas.stampRemoved,
-    });
+    const result = type === "mask"
+      ? await applyCardMasks(event.data.baseBlob, card, event.data.maskInfo, options)
+      : await prepareCardImage(event.data.imageUrl, card, {
+          ...options,
+          onProgress: (progress) => self.postMessage({ id, type: "progress", progress }),
+        });
+    self.postMessage({ id, type: "result", ok: true, result });
   } catch (error) {
     self.postMessage({
+      id,
+      type: "result",
       ok: false,
       error: error instanceof Error ? error.message : String(error),
     });

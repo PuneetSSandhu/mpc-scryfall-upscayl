@@ -69,3 +69,17 @@ test("ignores stamp choices while stamp removal is disabled", () => {
     }),
   );
 });
+
+test("separates print settings only when they are given", () => {
+  const ai600 = { upscaler: "realesr-general-x4v3", dpi: 600 };
+  const base = preparedImageKey(card, face, 0, disabled, "auto", "auto", ai600);
+  assert.equal(base, preparedImageKey(card, face, 0, disabled, "auto", "auto", { ...ai600 }));
+  assert.notEqual(base, preparedImageKey(card, face, 0, disabled, "auto", "auto", { ...ai600, dpi: 800 }));
+  assert.notEqual(base, preparedImageKey(card, face, 0, disabled, "auto", "auto", { ...ai600, upscaler: "resize" }));
+  assert.notEqual(base, preparedImageKey(card, face, 0, disabled));
+  assert.equal(preparedImageKey(card, face, 0, disabled), preparedImageKey(card, face, 0, disabled, "auto", "auto", null));
+  assert.notEqual(
+    preparedFaceGroupKey(card, disabled, ai600),
+    preparedFaceGroupKey(card, disabled, { ...ai600, dpi: 1200 }),
+  );
+});

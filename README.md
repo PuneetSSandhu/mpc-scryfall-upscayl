@@ -8,12 +8,12 @@ It is intended for proxy and custom-card workflows:
 
 1. Paste card names, Scryfall queries, or a deck export.
 2. Resolve each line to the correct printing.
-3. Add bleed around the scan and upscale it in the browser.
+3. Add bleed around the scan and AI-upscale it in the browser.
 4. Download the prepared fronts (and backs, when present) for MPC upload.
 
 No images are uploaded to an application server: searches go directly to the
-public Scryfall API, image processing happens in browser memory, and the search
-list is stored only in the current browser. The site also loads Google Analytics
+public Scryfall API, image processing and AI upscaling happen on your device,
+and the search list is stored only in the current browser. The site also loads Google Analytics
 for visit metrics; Google may receive visit information. An optional Python
 desktop formatter for the original Upscayl workflow is also included.
 
@@ -34,13 +34,13 @@ Tag Manager, as it can duplicate page views.
 
 ## Example
 
-| Original full-art scan<br>744 × 1040 px | After 40 px edge extension<br>824 × 1120 px | After browser 2× upscale<br>1648 × 2240 px |
+| Original full-art scan<br>744 × 1040 px | After edge extension<br>822 × 1122 px (MPC template at 300 DPI) | After Real-ESRGAN upscaling<br>1644 × 2244 px at 600 DPI |
 | --- | --- | --- |
-| <img src="./docs/assets/kaalia-original.webp" width="180" alt="Original full-art Kaalia of the Vast card"> | <img src="./docs/assets/kaalia-extended.webp" width="180" alt="Kaalia of the Vast after mirrored edge extension"> | <img src="./docs/assets/kaalia-extended-upscaled.webp" width="180" alt="Kaalia of the Vast after edge extension and 2x browser upscale"> |
+| <img src="./docs/assets/kaalia-original.webp" width="180" alt="Original full-art Kaalia of the Vast card"> | <img src="./docs/assets/kaalia-extended.webp" width="180" alt="Kaalia of the Vast after mirrored edge extension"> | <img src="./docs/assets/kaalia-extended-upscaled.webp" width="180" alt="Kaalia of the Vast after edge extension and Real-ESRGAN upscaling to 600 DPI"> |
 
-The center and right images are produced by the browser app's edge-extension
-and 2× Canvas-upscale pipeline. The extended border mirrors the card edges;
-this is not the separate Upscayl desktop workflow.
+The center and right images are produced by the browser app (shown here
+compressed as WebP; the app exports PNG). The extended border mirrors the card
+edges, and the right image was upscaled by Real-ESRGAN in the browser.
 
 ## What the app does
 
@@ -50,13 +50,17 @@ flowchart LR
     B --> C["Load original PNG"]
     C --> D["Repair rounded corners"]
     D --> E["Add color or mirrored bleed"]
-    E --> F["2× canvas upscale"]
-    F --> G["PNG download for MPC"]
+    E --> F["Real-ESRGAN 4× upscale (WebGPU or CPU)"]
+    F --> G["Area-resample to exact MPC size at chosen DPI"]
+    G --> M["Optional bottom-curve fill and stamp removal"]
+    M --> H["PNG with DPI metadata"]
 ```
 
 ### Search and import
 
-- Accepts plain names and full Scryfall syntax.
+- Accepts plain names and Scryfall syntax. Each line resolves to one card: a
+  name that is not an exact match falls back to Scryfall's fuzzy matcher, and a
+  search matching several cards uses the first one and says so in the results.
 - Understands set and collector-number entries from Moxfield, Archidekt, and
   similar exports.
 - Collapses duplicate rows and keeps distinct identified printings.
@@ -76,19 +80,70 @@ Yuriko, the Tiger's Shadow s:CMM cn:690
 
 ### Prepare print files
 
-The **Extend & 2× upscale** action:
+The **Prepare print files** action:
 
 1. Downloads the original Scryfall PNG directly into the browser.
 2. Extends fully or partially transparent rounded corners to rectangular bounds.
 3. Detects whether the scan has a uniform solid edge.
 4. Uses a sampled edge color for standard cards, or mirrored edge content for
    borderless, full-art, and Secret Lair scans.
-5. Detects curved lower borders where applicable and blends their mirrored
-   extensions into the bottom margin.
-6. Adds 40 source pixels of bleed on every side.
-7. Resamples the padded image to 2× using the browser's high-quality Canvas
-   resampler.
-8. Exports a PNG; no AI service or Python backend is involved.
+5. Adds bleed sized so the 63 × 88 mm card fills MPC's 822 × 1122 px
+   (2.74 × 3.74 in) template: 39 px on the sides and 41 px at the top and
+   bottom for a standard 744 × 1040 Scryfall PNG.
+6. Upscales the padded image 4× with Real-ESRGAN, which reconstructs edges and
+   detail instead of interpolating between pixels (see
+   [AI upscaling](#ai-upscaling)).
+7. Area-averages the 4× result down to the exact MPC template size at the
+   chosen print resolution: 822 × 1122 px at 300 DPI (MPC's minimum),
+   1644 × 2244 px at 600 DPI (default), 2192 × 2992 px at 800 DPI, or
+   3288 × 4488 px at 1200 DPI.
+8. Applies the optional finishing steps to that print-size image:
+   - **Bottom curve:** on mirrored scans whose lower border is solid (detected
+     automatically, or switched per card), fills the bottom bleed and a curved
+     band of the side bleed with the card's border color, so reflected artwork
+     does not show under the border.
+   - **Security stamp:** paints over the oval or triangle stamp when requested.
+
+   Both are sized from the card's position in the final image, so they have
+   the same shape at every DPI and antialiased edges at full resolution, and
+   their colors are sampled from the upscaled card.
+9. Exports a PNG with that resolution recorded in its `pHYs` metadata, so
+   editors and uploaders see a 2.74 × 3.74 in image rather than assuming
+   72 DPI.
+
+Because step 8 runs after upscaling, the app keeps each face's upscaled image
+while it is shown. Switching a prepared card's curve or stamp option, or
+changing the global stamp settings and preparing again, redraws only step 8
+and takes a fraction of a second. Changing the upscaler or print resolution
+upscales again.
+
+**Standard resize (no AI)** skips step 6 and resizes with the browser's Canvas
+resampler. It is fast but only interpolates, so it adds no detail.
+
+### AI upscaling
+
+Upscaling runs entirely in the browser with
+[ONNX Runtime Web](https://onnxruntime.ai/) and two compact
+[Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) models, both 4×:
+
+| Upscaler | Model | Best for |
+| --- | --- | --- |
+| AI · Real-ESRGAN general (default) | `realesr-general-x4v3` | Painted art, which is most cards |
+| AI · Real-ESRGAN illustration | `realesr-animevideov3` | Line art and flat illustration; about twice as fast |
+
+- **Speed:** with WebGPU (current Chrome, Edge and Safari) a card takes a few
+  seconds on the GPU. Without it, the model runs on the CPU through
+  WebAssembly at roughly 40–90 seconds per card; the app says when this
+  happens.
+- **First use** downloads the runtime and model (about 36 MB); the browser
+  caches them for later visits.
+- Images are processed in overlapping tiles so GPU memory stays bounded and
+  tile boundaries are not visible.
+- One long-lived worker prepares every card, so the model loads once per page.
+
+The runtime and models are served from [`docs/vendor/`](./docs/vendor/) and
+[`docs/models/`](./docs/models/); see the READMEs there for versions, licenses,
+and how the models were converted.
 
 The optional security-stamp control targets Scryfall-identified oval or
 triangular stamps. Each prepared face has its own override. Copyright notices,
@@ -116,9 +171,9 @@ In practical terms, an MPC print face needs:
 
 | Requirement | Why it matters | How this app addresses it |
 | --- | --- | --- |
-| Correct portrait aspect ratio | Prevents stretching or unexpected cropping | Scryfall's card scan is kept at its original proportions before symmetric padding |
-| Full-bleed artwork beyond the cut line | Cutting tolerances can otherwise expose white edges | The app adds 40 source pixels on all four sides, using sampled color or mirrored artwork |
-| Enough pixel resolution | Fine text and details must remain legible in print | Every prepared face is doubled in width and height; the included 744 × 1040 example becomes 1648 × 2240 |
+| Correct portrait aspect ratio | Prevents stretching or unexpected cropping | Output files have exactly the template's 822 : 1122 proportions |
+| Full-bleed artwork beyond the cut line | Cutting tolerances can otherwise expose white edges | The app pads the scan to MPC's template proportions (39 px per side, 41 px top and bottom for a 744 × 1040 scan), using sampled color or mirrored artwork |
+| Enough pixel resolution | Fine text and details must remain legible in print | Real-ESRGAN upscales each face and the file is sized to MPC's template at 300 (MPC's minimum), 600, 800, or 1200 DPI (1644 × 2244 px by default), with the DPI stored in the PNG |
 | Rectangular upload art | Rounded transparent corners can reveal gaps in a print template | Transparent and partly transparent corner pixels are extended before bleed is added |
 | Separate front and back files | Double-faced and custom back designs occupy different slots | Each available card face is exported as its own PNG; the filename identifies the face |
 | Visual approval before printing | Bleed choices can vary by card treatment | The preview includes per-face bottom-curve and security-stamp controls before download |
@@ -133,16 +188,16 @@ flowchart TB
     end
 ```
 
-The browser output is intentionally larger than the common upload template,
-rather than forcing a destructive crop to an exact pixel count. Retaining the
-larger image preserves detail and the template-compatible aspect ratio; use the
-MPC preview to ensure its selected product has fitted the artwork without
-cropping. Product dimensions and file limits can change, so the app does not
-claim that one fixed template fits every MPC product.
+Output files match the poker-card template's proportions exactly and exceed its
+minimum resolution. Use the MPC preview to confirm that the selected product
+has fitted the artwork without cropping. Product dimensions and file limits can
+change, so the app does not claim that one fixed template fits every MPC
+product.
 
 ## Run the browser app locally
 
-The app lives in [`docs/`](./docs/) and has no build step or package install.
+The app lives in [`docs/`](./docs/) and has no build step or package install;
+the AI runtime and models are committed under `docs/vendor/` and `docs/models/`.
 Serve that directory with any static web server:
 
 ```sh
@@ -155,6 +210,20 @@ For deployment, push the repository to GitHub and select **Settings → Pages �
 Build and deployment → GitHub Actions**. The workflow in
 [`.github/workflows/pages.yml`](./.github/workflows/pages.yml) publishes
 `docs/` on pushes to `main` or `master`.
+
+### Debug mode
+
+Add `?debug` to the address (for example <http://localhost:8000/?debug>) to
+turn on features meant for testing; `?debug=0` or no parameter leaves them
+off. Currently:
+
+- **Debug: highlight copyright notice** (on by default in debug mode) draws a
+  red box over the estimated position of each card's printed copyright notice
+  in the prepared previews. The position comes from the card's frame (1993,
+  1997, 2003, future-sight, or 2015 and later; see
+  [`docs/copyright-region.mjs`](./docs/copyright-region.mjs)); sideways layouts
+  such as classic split cards are not marked. The box is never included in
+  downloaded images.
 
 ### Browser download behavior
 

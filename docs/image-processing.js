@@ -1,15 +1,23 @@
 import { extendCardCorners } from "./corner-extension.mjs?v=4";
-import { extendMirroredBottomBorder } from "./mirrored-bottom-border.mjs?v=8";
+import {
+  bottomBorderColor,
+  bottomBorderTop,
+  fillBottomBorder,
+  medianColor,
+} from "./mirrored-bottom-border.mjs?v=10";
 import { detectBottomCurve } from "./bottom-curve-detector.mjs?v=5";
+import { bleedPadding, DEFAULT_OUTPUT_DPI, outputSize } from "./print-geometry.mjs?v=3";
+import { AI_UPSCALERS, aiUpscale, DEFAULT_UPSCALER } from "./ai-upscaler.mjs?v=1";
+import { resampleArea } from "./resample.mjs?v=1";
+import { setPngDpi } from "./png-dpi.mjs?v=1";
 import {
   isSecretLairCard,
   isExtendedArtCard,
-  securityStampKind,
-  supportsSecurityStampRemoval,
-} from "./security-stamp.mjs?v=8";
+  securityStampShape,
+  stampToRemove,
+} from "./security-stamp.mjs?v=9";
 
-const PADDING = 40;
-const SCALE = 2;
+export const RESIZE_ONLY = "resize";
 
 function createCanvas(width, height) {
   const canvas =
@@ -90,16 +98,16 @@ function reflectIndex(index, length) {
   return index;
 }
 
-function mirrorPad(imageData, pad, curveMode) {
+function mirrorPad(imageData, pad) {
   const { width, height } = imageData;
-  const canvas = createCanvas(width + pad * 2, height + pad * 2);
+  const canvas = createCanvas(width + pad.x * 2, height + pad.y * 2);
   const context = canvas.getContext("2d", { willReadFrequently: true });
   const padded = context.createImageData(canvas.width, canvas.height);
 
   for (let y = 0; y < canvas.height; y += 1) {
-    const sourceY = reflectIndex(y - pad, height);
+    const sourceY = reflectIndex(y - pad.y, height);
     for (let x = 0; x < canvas.width; x += 1) {
-      const sourceX = reflectIndex(x - pad, width);
+      const sourceX = reflectIndex(x - pad.x, width);
       const sourceOffset = (sourceY * width + sourceX) * 4;
       const targetOffset = (y * canvas.width + x) * 4;
       padded.data[targetOffset] = imageData.data[sourceOffset];
@@ -110,103 +118,141 @@ function mirrorPad(imageData, pad, curveMode) {
   }
 
   context.putImageData(padded, 0, 0);
-  const boundaryByX = curveMode === "off"
-    ? null
-    : curveMode === "on"
-      ? new Int32Array(imageData.width)
-      : detectBottomCurve(imageData);
-  extendMirroredBottomBorder(context, canvas, pad, imageData, boundaryByX);
-  canvas.curveEnabled = Boolean(boundaryByX);
   return canvas;
 }
 
 function standardPad(imageData, pad, color) {
   const { width, height } = imageData;
-  const canvas = createCanvas(width + pad * 2, height + pad * 2);
+  const canvas = createCanvas(width + pad.x * 2, height + pad.y * 2);
   const context = canvas.getContext("2d", { willReadFrequently: true });
-  context.putImageData(imageData, pad, pad);
+  context.putImageData(imageData, pad.x, pad.y);
 
-  const colorString = `rgb(${color.map((channel) => Math.round(channel)).join(" ")})`;
-  const fillSize = pad;
-  context.fillStyle = colorString;
-  context.fillRect(0, 0, fillSize, canvas.height);
-  context.fillRect(canvas.width - fillSize, 0, fillSize, canvas.height);
-  context.fillRect(0, 0, canvas.width, fillSize);
-  context.fillRect(0, canvas.height - fillSize, canvas.width, fillSize);
-  canvas.curveEnabled = false;
+  context.fillStyle = `rgb(${color.map((channel) => Math.round(channel)).join(" ")})`;
+  context.fillRect(0, 0, pad.x, canvas.height);
+  context.fillRect(canvas.width - pad.x, 0, pad.x, canvas.height);
+  context.fillRect(0, 0, canvas.width, pad.y);
+  context.fillRect(0, canvas.height - pad.y, canvas.width, pad.y);
   return canvas;
 }
 
-function removeSecurityStamp(
-  canvas,
-  card,
-  color,
-  stampOptions,
-  stampMode,
-  faceIndex,
-) {
-  const stamp = securityStampKind(card);
-  if (
-    !supportsSecurityStampRemoval(card, faceIndex) ||
-    stampMode === "off" ||
-    (stampMode === "auto" && (
-      !stampOptions.enabled ||
-      (stamp === "oval" && !stampOptions.oval) ||
-      (stamp === "triangle" && !stampOptions.triangle)
-    )) ||
-    (stampMode === "on" && !["oval", "triangle"].includes(stamp))
-  ) {
-    return false;
-  }
-
-  const { width, height } = canvas;
-  const context = canvas.getContext("2d");
+function paintSecurityStamp(context, shape, color) {
   context.fillStyle = `rgb(${color.map((channel) => Math.round(channel)).join(" ")})`;
-
-  if (stamp === "oval") {
-    context.beginPath();
-    context.ellipse(
-      Math.trunc(width * 0.5),
-      Math.trunc(height * 0.9),
-      Math.trunc(width * 0.045),
-      Math.trunc(height * 0.018),
-      0,
-      0,
-      Math.PI * 2,
-    );
-    context.fill();
-    return true;
-  }
-
-  const triangleWidth = Math.trunc(width * 0.11);
-  const triangleHeight = Math.trunc(height * 0.048);
-  const centerX = Math.trunc(width * 0.5);
-  const centerY = Math.trunc(height * 0.905);
   context.beginPath();
-  context.moveTo(centerX, centerY + Math.floor(triangleHeight / 2));
-  context.lineTo(
-    centerX - Math.floor(triangleWidth / 2),
-    centerY - Math.floor(triangleHeight / 2),
-  );
-  context.lineTo(
-    centerX + Math.floor(triangleWidth / 2),
-    centerY - Math.floor(triangleHeight / 2),
-  );
-  context.closePath();
+  if (shape.kind === "oval") {
+    context.ellipse(shape.centerX, shape.centerY, shape.radiusX, shape.radiusY, 0, 0, Math.PI * 2);
+  } else {
+    const [first, ...rest] = shape.points;
+    context.moveTo(...first);
+    for (const point of rest) context.lineTo(...point);
+    context.closePath();
+  }
   context.fill();
-  return true;
 }
 
-function upscale(canvas, scale) {
-  const output = createCanvas(canvas.width * scale, canvas.height * scale);
+function resizeCanvas(canvas, width, height) {
+  const output = createCanvas(width, height);
   const context = output.getContext("2d");
   context.imageSmoothingEnabled = true;
   context.imageSmoothingQuality = "high";
-  context.drawImage(canvas, 0, 0, output.width, output.height);
+  context.drawImage(canvas, 0, 0, width, height);
   return output;
 }
 
-export async function extendAndUpscale(
+function canvasToBlob(canvas) {
+  if (typeof canvas.convertToBlob === "function") {
+    return canvas.convertToBlob({ type: "image/png" });
+  }
+  return new Promise((resolve, reject) => {
+    canvas.toBlob((blob) => {
+      if (blob) resolve(blob);
+      else reject(new Error("The browser could not encode the processed image."));
+    }, "image/png");
+  });
+}
+
+async function encodePrintPng(canvas, dpi) {
+  const blob = await canvasToBlob(canvas);
+  const bytes = setPngDpi(new Uint8Array(await blob.arrayBuffer()), dpi);
+  return new Blob([bytes], { type: "image/png" });
+}
+
+function throwIfAborted(signal) {
+  if (signal?.aborted) throw new DOMException("Image processing cancelled.", "AbortError");
+}
+
+function maskPlan(card, maskInfo, { curveMode = "auto", stampMode = "auto", stampOptions, faceIndex = 0 }) {
+  return {
+    curve: Boolean(maskInfo?.mirrored) &&
+      (curveMode === "on" || (curveMode === "auto" && Boolean(maskInfo.curveDetected))),
+    stamp: stampToRemove(card, { stampOptions, stampMode, faceIndex }),
+  };
+}
+
+// Draws the optional bottom-curve fill and stamp removal onto the upscaled
+// print image. Everything is sized from the card's position in this image, so
+// the shapes match the chosen DPI and their edges are antialiased at full
+// resolution; colours are sampled from the upscaled card so they match it.
+async function finishPrintImage(canvas, card, maskInfo, options, baseBlob = null) {
+  const { dpi } = options;
+  const plan = maskPlan(card, maskInfo, options);
+  const base = baseBlob || await encodePrintPng(canvas, dpi);
+  if (!plan.curve && !plan.stamp) {
+    return { blob: base, baseBlob: base, curveEnabled: false, stampRemoved: false };
+  }
+
+  const { width, height } = canvas;
+  const cardBox = {
+    x: maskInfo.card.x * width,
+    y: maskInfo.card.y * height,
+    width: maskInfo.card.width * width,
+    height: maskInfo.card.height * height,
+  };
+  const stampShape = plan.stamp ? securityStampShape(plan.stamp, width, height) : null;
+  // Only the lower part of the image can change, so read just that band.
+  const stampTop = stampShape ? height * 0.85 : height;
+  const colorTop = cardBox.y + cardBox.height * 0.96;
+  const bandTop = Math.max(0, Math.floor(Math.min(
+    plan.curve ? bottomBorderTop(cardBox) : height,
+    stampTop,
+    colorTop,
+  )) - 1);
+  const context = canvas.getContext("2d", { willReadFrequently: true });
+  const band = context.getImageData(0, bandTop, width, height - bandTop);
+  const bandCard = { ...cardBox, y: cardBox.y - bandTop };
+  const cardBottom = bandCard.y + bandCard.height;
+  // Same region the stamp colour was always taken from: the card's lowest ~3%
+  // of rows across its middle half.
+  const stampColor = stampShape
+    ? medianColor(
+        band,
+        bandCard.x + bandCard.width * 0.25,
+        cardBottom - bandCard.height * (32 / 1040),
+        bandCard.x + bandCard.width * 0.75,
+        cardBottom,
+      ) || [0, 0, 0]
+    : null;
+  if (plan.curve) {
+    fillBottomBorder(band, bandCard, bottomBorderColor(band, bandCard));
+    context.putImageData(band, 0, bandTop);
+  }
+  if (stampShape) paintSecurityStamp(context, stampShape, stampColor);
+
+  return {
+    blob: await encodePrintPng(canvas, dpi),
+    baseBlob: base,
+    curveEnabled: plan.curve,
+    stampRemoved: Boolean(plan.stamp),
+  };
+}
+
+// Builds one MPC print file in two stages:
+// 1. rectangular corners, bleed sized to MPC's template, then either
+//    Real-ESRGAN super-resolution (4x, area-averaged down to the exact print
+//    size) or a plain resize. The result is returned as `baseBlob`.
+// 2. the optional bottom-curve fill and stamp removal, drawn at print
+//    resolution. applyCardMasks() repeats only this stage from `baseBlob`, so
+//    changing those options never re-runs the upscaler.
+export async function prepareCardImage(
   imageUrl,
   card,
   {
@@ -215,22 +261,31 @@ export async function extendAndUpscale(
     curveMode = "auto",
     stampMode = "auto",
     faceIndex = 0,
+    dpi = DEFAULT_OUTPUT_DPI,
+    upscaler = DEFAULT_UPSCALER,
+    onProgress,
   } = {},
 ) {
+  if (upscaler !== RESIZE_ONLY && !AI_UPSCALERS[upscaler]) {
+    throw new Error(`Unknown upscaler: ${upscaler}.`);
+  }
+  const target = outputSize(dpi);
+  onProgress?.({ phase: "downloading" });
   const response = await fetch(imageUrl, { mode: "cors", signal });
   if (!response.ok) {
     throw new Error(`Could not load original card image (${response.status}).`);
   }
 
   const bitmap = await createImageBitmap(await response.blob());
+  let padded;
+  let maskInfo;
   try {
     const sourceCanvas = createCanvas(bitmap.width, bitmap.height);
     const sourceContext = sourceCanvas.getContext("2d", { willReadFrequently: true });
     sourceContext.drawImage(bitmap, 0, 0);
     const original = sourceContext.getImageData(0, 0, bitmap.width, bitmap.height);
-    const stampColor = borderColor(original);
     const solidColor = solidEdgeColor(original);
-    const paddingColor = solidColor || stampColor;
+    const paddingColor = solidColor || borderColor(original);
     const isFullArtLayout =
       card.border_color === "borderless" ||
       card.full_art === true ||
@@ -240,24 +295,95 @@ export async function extendAndUpscale(
       (isFullArtLayout || isExtendedArt) &&
       (!solidColor || isExtendedArt);
     const flattened = extendCardCorners(original);
-    const padded = isMirrored
-      ? mirrorPad(flattened, PADDING, curveMode)
-      : standardPad(flattened, PADDING, paddingColor);
-    padded.stampRemoved = removeSecurityStamp(
-      padded,
-      card,
-      stampColor,
-      stampOptions,
-      stampMode,
-      faceIndex,
-    );
+    const pad = bleedPadding(flattened.width, flattened.height);
+    padded = isMirrored
+      ? mirrorPad(flattened, pad)
+      : standardPad(flattened, pad, paddingColor);
+    // Everything stage 2 needs, as plain data so it can be cached and posted.
+    maskInfo = {
+      mirrored: isMirrored,
+      curveDetected: isMirrored && Boolean(detectBottomCurve(flattened)),
+      card: {
+        x: pad.x / padded.width,
+        y: pad.y / padded.height,
+        width: flattened.width / padded.width,
+        height: flattened.height / padded.height,
+      },
+    };
     sourceCanvas.width = 0;
     sourceCanvas.height = 0;
-    const output = upscale(padded, SCALE);
-    output.curveEnabled = Boolean(padded.curveEnabled);
-    output.stampRemoved = Boolean(padded.stampRemoved);
-    return output;
   } finally {
     bitmap.close();
   }
+  throwIfAborted(signal);
+
+  let output;
+  let backend = null;
+  if (upscaler === RESIZE_ONLY) {
+    output = resizeCanvas(padded, target.width, target.height);
+  } else {
+    const pixels = padded
+      .getContext("2d")
+      .getImageData(0, 0, padded.width, padded.height);
+    const upscaled = await aiUpscale(pixels, upscaler, { onProgress });
+    backend = upscaled.backend;
+    throwIfAborted(signal);
+    onProgress?.({ phase: "finishing", backend });
+    const printPixels = resampleArea(upscaled, target.width, target.height);
+    output = createCanvas(target.width, target.height);
+    output
+      .getContext("2d")
+      .putImageData(new ImageData(printPixels.data, target.width, target.height), 0, 0);
+  }
+  padded.width = 0;
+  padded.height = 0;
+
+  const finished = await finishPrintImage(output, card, maskInfo, {
+    dpi,
+    curveMode,
+    stampMode,
+    stampOptions,
+    faceIndex,
+  });
+  return {
+    ...finished,
+    maskInfo,
+    width: target.width,
+    height: target.height,
+    dpi,
+    upscaler,
+    backend,
+  };
+}
+
+// Stage 2 only: redraws the curve and stamp options on an image that
+// prepareCardImage() already upscaled. Takes well under a second.
+export async function applyCardMasks(
+  baseBlob,
+  card,
+  maskInfo,
+  {
+    stampOptions = { enabled: false, oval: false, triangle: false },
+    curveMode = "auto",
+    stampMode = "auto",
+    faceIndex = 0,
+    dpi = DEFAULT_OUTPUT_DPI,
+  } = {},
+) {
+  const options = { dpi, curveMode, stampMode, stampOptions, faceIndex };
+  const plan = maskPlan(card, maskInfo, options);
+  if (!plan.curve && !plan.stamp) {
+    return { blob: baseBlob, baseBlob, curveEnabled: false, stampRemoved: false };
+  }
+  const bitmap = await createImageBitmap(baseBlob, {
+    colorSpaceConversion: "none",
+    premultiplyAlpha: "none",
+  });
+  const canvas = createCanvas(bitmap.width, bitmap.height);
+  try {
+    canvas.getContext("2d", { willReadFrequently: true }).drawImage(bitmap, 0, 0);
+  } finally {
+    bitmap.close();
+  }
+  return finishPrintImage(canvas, card, maskInfo, options, baseBlob);
 }

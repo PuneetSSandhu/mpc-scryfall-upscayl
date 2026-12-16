@@ -46,7 +46,8 @@
           "Decklist import",
           "Exact printing selection",
           "Card bleed extension",
-          "2x high-resolution PNG export",
+          "In-browser AI upscaling (Real-ESRGAN)",
+          "300-1200 DPI PNG export sized for MPC",
           "MakePlayingCards upload preparation"
         ],
         "offers": {
@@ -57,8 +58,8 @@
       }
     </script>
     <link rel="icon" href="./favicon.svg" type="image/svg+xml">
-    <link rel="stylesheet" href="./styles.css?v=19">
-    <script type="module" src="./app.js?v=84"></script>
+    <link rel="stylesheet" href="./styles.css?v=23">
+    <script type="module" src="./app.js?v=91"></script>
   </head>
   <body>
     <div class="page-shell">
@@ -94,7 +95,7 @@
             </p>
             <div class="hero-badges" aria-label="Application features">
               <span>No backend</span>
-              <span>2× output</span>
+              <span>AI upscaling</span>
               <span>Smart bleed</span>
               <span>MPC-sized workflow</span>
             </div>
@@ -111,7 +112,7 @@
               <span class="step-number">02</span>
               <div>
                 <strong>Prepare</strong>
-                <p>Extend edges and upscale locally.</p>
+                <p>Add bleed and AI-upscale locally.</p>
               </div>
             </div>
             <div class="workflow-step">
@@ -146,7 +147,7 @@
               Search cards
             </button>
             <button id="prepare-button" class="button button-secondary" type="button" disabled>
-              Extend &amp; 2× upscale
+              Prepare print files
             </button>
             <div class="stamp-options">
               <label class="stamp-toggle" for="remove-security-stamps">
@@ -178,11 +179,37 @@
             </button>
           </div>
 
+          <div class="output-options" role="group" aria-label="Print file settings">
+            <label class="output-option" for="upscaler-select">
+              <span>Upscaler</span>
+              <select id="upscaler-select" class="output-select">
+                <option value="realesr-general-x4v3">AI · Real-ESRGAN general (best for painted art)</option>
+                <option value="realesr-animevideov3">AI · Real-ESRGAN illustration (about 2× faster)</option>
+                <option value="resize">Standard resize (no AI, fastest)</option>
+              </select>
+            </label>
+            <label class="output-option" for="output-dpi-select">
+              <span>Print resolution</span>
+              <select id="output-dpi-select" class="output-select" aria-describedby="output-dpi-hint">
+                <option value="300">300 DPI · 822 × 1122 px (MPC minimum)</option>
+                <option value="600">600 DPI · 1644 × 2244 px (default)</option>
+                <option value="800">800 DPI · 2192 × 2992 px</option>
+                <option value="1200">1200 DPI · 3288 × 4488 px (large files)</option>
+              </select>
+            </label>
+            <p id="output-dpi-hint" class="output-hint">
+              MPC asks for at least <b>300 DPI (822 × 1122 px)</b> for poker-size
+              cards. That matches Scryfall's own scans, so at 300 DPI the card is
+              not enlarged; 600 DPI and above upscale it.
+            </p>
+          </div>
+
           <p class="help-text">
             Import or paste an export from Moxfield, Archidekt, or another deck
             service. Set codes narrow the printing; collector numbers select an
-            exact version. Duplicate copies are collapsed. You can also search
-            with Scryfall syntax, such as <code>s:mh3 t:creature</code>.
+            exact version. Duplicate copies are collapsed. Each line becomes one
+            card: Scryfall syntax such as <code>Lightning Bolt s:m10</code> can
+            pick a printing, and a broader search uses its first match.
             Printing lists load on demand, while searches and results stay in
             this browser.
           </p>
@@ -229,24 +256,46 @@
           <div class="processing-notes">
             <p>
               <strong>Print-safe edges.</strong> Rounded corners are repaired
-              and the card receives 40 pixels of color-matched or mirrored bleed
-              before a 2× high-quality resize.
+              and the card receives color-matched or mirrored bleed sized to
+              MPC's poker-card template.
+            </p>
+            <p>
+              <strong>True upscaling.</strong> Real-ESRGAN reconstructs detail at
+              4× on your device (GPU through WebGPU where available), then the
+              image is sized exactly to MPC's template at the chosen DPI, with
+              the DPI recorded in the PNG.
             </p>
             <p>
               <strong>Original details retained.</strong> Copyright notices and
-              artist credits stay intact. Security-stamp removal is optional
-              and can be adjusted per face.
+              artist credits stay intact. Security-stamp removal and the
+              bottom-curve fill are
+              optional and can be switched per face instantly, without
+              upscaling again.
             </p>
           </div>
           <div class="guide-options">
-            <label class="stamp-toggle" for="show-mpc-guides">
-              <input id="show-mpc-guides" type="checkbox" aria-describedby="mpc-guide-description">
-              <span>Show MPC safe-area outline</span>
-            </label>
-            <p id="mpc-guide-description">
-              Approximate red safe-area outline for 63 × 88 mm cards. Preview only;
-              confirm placement in MPC before ordering.
-            </p>
+            <div class="guide-option">
+              <label class="stamp-toggle" for="show-mpc-guides">
+                <input id="show-mpc-guides" type="checkbox" aria-describedby="mpc-guide-description">
+                <span>Show MPC safe-area outline</span>
+              </label>
+              <p id="mpc-guide-description">
+                Approximate red safe-area outline for 63 × 88 mm cards. Preview only;
+                confirm placement in MPC before ordering.
+              </p>
+            </div>
+            <!-- Shown only in debug mode (?debug); see app.js. -->
+            <div id="copyright-debug-option" class="guide-option" hidden>
+              <label class="stamp-toggle" for="show-copyright-boxes">
+                <input id="show-copyright-boxes" type="checkbox" aria-describedby="copyright-box-description">
+                <span>Debug: highlight copyright notice</span>
+              </label>
+              <p id="copyright-box-description">
+                Draws a red box where each card's frame prints its copyright
+                notice, to check the estimated positions. Preview only; not
+                exported.
+              </p>
+            </div>
           </div>
           <div class="prepared-actions">
             <span id="selection-count" class="selection-count" aria-live="polite">0 selected</span>
@@ -306,9 +355,12 @@
             <li>
               <strong>Prepare the print images</strong>
               <p>
-                Select <b>Extend &amp; 2× upscale</b>. This repairs transparent
-                corners, adds edge artwork, and exports a high-resolution PNG.
-                Optionally remove oval or triangle Scryfall security stamps.
+                Choose an upscaler and print resolution, then select
+                <b>Prepare print files</b>. This repairs transparent corners,
+                adds edge artwork, AI-upscales the card in your browser, and
+                exports a PNG sized for MPC. The first AI run downloads the model
+                (about 36 MB). Optionally remove oval or triangle Scryfall
+                security stamps.
               </p>
             </li>
             <li>
