@@ -49,6 +49,14 @@ const ZIP_URL_LIFETIME_MS = 60000;
 const queryInput = document.querySelector("#card-queries");
 const queryCount = document.querySelector("#query-count");
 const searchButton = document.querySelector("#search-button");
+const SAMPLE_DECK = [
+  "Sol Ring",
+  "Lightning Bolt",
+  "Counterspell",
+  "Llanowar Elves",
+  "Swords to Plowshares",
+  "Arcane Signet",
+].join("\n");
 const prepareButton = document.querySelector("#prepare-button");
 const stampRemovalToggle = document.querySelector("#remove-security-stamps");
 const stampTypeOptions = document.querySelector("#stamp-types");
@@ -807,6 +815,9 @@ function appendEmptyState() {
   empty.className = "empty-state";
   appendText(empty, "h3", "", "No cards yet");
   appendText(empty, "p", "", "Search your list to see each card's original Scryfall scan.");
+  const sample = appendText(empty, "button", "button button-secondary button-sm", "Try a sample list");
+  sample.type = "button";
+  sample.dataset.sampleDeck = "";
   results.append(empty);
 }
 
@@ -2465,6 +2476,12 @@ queryInput.addEventListener("input", () => {
   invalidateSearchResults();
 });
 searchButton.addEventListener("click", searchCards);
+results.addEventListener("click", (event) => {
+  if (!event.target.closest("[data-sample-deck]") || activeController) return;
+  queryInput.value = SAMPLE_DECK;
+  queryInput.dispatchEvent(new Event("input"));
+  searchCards();
+});
 prepareButton.addEventListener("click", prepareAllImages);
 stampRemovalToggle.addEventListener("change", updateQueryCount);
 upscalerSelect.addEventListener("change", saveOutputSettings);

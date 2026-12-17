@@ -1,13 +1,16 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <defs>
-    <linearGradient id="face" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#ffdc9c"/>
-      <stop offset="1" stop-color="#e9b25a"/>
-    </linearGradient>
-  </defs>
-  <rect width="64" height="64" rx="15" fill="#101823"/>
-  <rect x="10.5" y="12" width="26" height="36" rx="4" fill="#101823" stroke="#8f6732" stroke-width="3" transform="rotate(-14 23.5 30)"/>
-  <rect x="22.5" y="13.5" width="29" height="40" rx="4.5" fill="url(#face)"/>
-  <path d="M37 21.5c.95 5.4 2.6 7.05 8 8-5.4.95-7.05 2.6-8 8-.95-5.4-2.6-7.05-8-8 5.4-.95 7.05-2.6 8-8z" fill="#101823"/>
-  <rect x="28.5" y="43.5" width="17" height="3.5" rx="1.75" fill="#101823" opacity=".35"/>
+  <style>
+    .tile { fill: #ff5c7a; }
+    .back { fill: #ff5c7a; stroke: #ffffff; }
+    .face { fill: #ffffff; }
+    .ink { fill: #ff5c7a; }
+    @media (prefers-color-scheme: dark) {
+      .tile, .back, .ink { fill: #8b7bff; }
+    }
+  </style>
+  <rect class="tile" width="64" height="64" rx="15"/>
+  <rect class="back" x="10.5" y="12" width="26" height="36" rx="4" stroke-width="3" opacity=".75" transform="rotate(-14 23.5 30)"/>
+  <rect class="face" x="22.5" y="13.5" width="29" height="40" rx="4.5"/>
+  <path class="ink" d="M37 21.5c.95 5.4 2.6 7.05 8 8-5.4.95-7.05 2.6-8 8-.95-5.4-2.6-7.05-8-8 5.4-.95 7.05-2.6 8-8z"/>
+  <rect class="ink" x="28.5" y="43.5" width="17" height="3.5" rx="1.75" opacity=".35"/>
 </svg>

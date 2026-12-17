@@ -57,16 +57,22 @@
         }
       }
     </script>
-    <link rel="icon" href="./favicon.svg?v=2" type="image/svg+xml">
+    <link rel="icon" href="./favicon.svg?v=3" type="image/svg+xml">
     <script src="./theme.js?v=3"></script>
-    <link rel="stylesheet" href="./styles.css?v=29">
-    <script type="module" src="./app.js?v=97"></script>
+    <link rel="stylesheet" href="./styles.css?v=31">
+    <script type="module" src="./app.js?v=98"></script>
   </head>
   <body>
     <div class="page-shell">
       <header class="site-header">
         <a class="brand" href="./" aria-label="MPC Scryfall Prep home">
-          <img class="brand-mark" src="./favicon.svg?v=2" alt="" width="34" height="34">
+          <svg class="brand-mark" viewBox="0 0 64 64" width="34" height="34" aria-hidden="true">
+            <rect class="brand-tile" width="64" height="64" rx="15"/>
+            <rect class="brand-back" x="10.5" y="12" width="26" height="36" rx="4" stroke-width="3" transform="rotate(-14 23.5 30)"/>
+            <rect class="brand-face" x="22.5" y="13.5" width="29" height="40" rx="4.5"/>
+            <path class="brand-ink" d="M37 21.5c.95 5.4 2.6 7.05 8 8-5.4.95-7.05 2.6-8 8-.95-5.4-2.6-7.05-8-8 5.4-.95 7.05-2.6 8-8z"/>
+            <rect class="brand-ink brand-ink-faint" x="28.5" y="43.5" width="17" height="3.5" rx="1.75"/>
+          </svg>
           <span class="brand-name">MPC Scryfall Prep</span>
         </a>
         <nav class="header-nav" aria-label="Primary navigation">
@@ -222,6 +228,7 @@
             <div class="empty-state">
               <h3>No cards yet</h3>
               <p>Search your list to see each card's original Scryfall scan.</p>
+              <button class="button button-secondary button-sm" type="button" data-sample-deck>Try a sample list</button>
             </div>
           </div>
         </section>

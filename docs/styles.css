@@ -206,6 +206,25 @@ code {
   text-decoration: none;
 }
 
+.brand-tile,
+.brand-back,
+.brand-ink {
+  fill: var(--accent);
+}
+
+.brand-back {
+  stroke: var(--accent-ink);
+  opacity: 0.75;
+}
+
+.brand-face {
+  fill: var(--accent-ink);
+}
+
+.brand-ink-faint {
+  opacity: 0.35;
+}
+
 .brand-mark {
   display: block;
   width: 34px;
@@ -437,8 +456,15 @@ h3 {
 }
 
 .button:disabled {
+  color: var(--text-faint);
   cursor: not-allowed;
-  opacity: 0.45;
+}
+
+.button-primary:disabled,
+.button-secondary:disabled {
+  border-color: var(--border);
+  background: var(--surface-raised);
+  box-shadow: none;
 }
 
 .button-sm {
@@ -899,6 +925,11 @@ textarea:disabled {
 .empty-state p {
   margin-bottom: 0;
   font-size: 0.84rem;
+}
+
+.empty-state .button {
+  justify-self: center;
+  margin-top: 14px;
 }
 
 .error-result {
