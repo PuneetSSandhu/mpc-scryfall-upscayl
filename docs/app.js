@@ -28,14 +28,15 @@ import {
   makePrintingQuery,
   parseDeckText,
   sanitizeSearchText,
-} from "./deck-import.mjs?v=8";
+} from "./deck-import.mjs?v=9";
 import {
+  fetchNameSuggestions,
   fetchScryfallCard,
   fetchScryfallCardsBatch,
   fetchScryfallPrintings,
   getBatchablePrintingQueries,
   ScryfallFetchError,
-} from "./scryfall-client.mjs?v=13";
+} from "./scryfall-client.mjs?v=14";
 
 const STORAGE_KEY = "mpc-scryfall-library-searches-v1";
 const OUTPUT_SETTINGS_KEY = "mpc-scryfall-output-settings-v1";
@@ -58,6 +59,8 @@ const SAMPLE_DECK = [
   "Arcane Signet",
 ].join("\n");
 const prepareButton = document.querySelector("#prepare-button");
+const prepareSummary = document.querySelector("#prepare-summary");
+const PREPARE_PACE_KEY = "mpc-prepare-pace-v1";
 const stampRemovalToggle = document.querySelector("#remove-security-stamps");
 const stampTypeOptions = document.querySelector("#stamp-types");
 const ovalStampToggle = document.querySelector("#remove-oval-stamp");
@@ -166,6 +169,64 @@ function updateQueryCount() {
   for (const button of document.querySelectorAll(".card-remove-button")) {
     button.disabled = activeController !== null;
   }
+  for (const button of results.querySelectorAll(".error-result button")) {
+    button.disabled = activeController !== null;
+  }
+  updatePrepareSummary();
+}
+
+function paceKey({ upscaler, dpi }) {
+  return `${upscaler}|${dpi}`;
+}
+
+function readPrepareCost(output) {
+  try {
+    const pace = JSON.parse(localStorage.getItem(PREPARE_PACE_KEY) || "{}");
+    return Number(pace[paceKey(output)]) || null;
+  } catch {
+    return null;
+  }
+}
+
+// Remembers how long a batch took per face with these settings on this
+// device, so the next summary can estimate the time before starting.
+function savePrepareCost(output, msPerFace) {
+  if (!(msPerFace > 0)) return;
+  try {
+    const pace = JSON.parse(localStorage.getItem(PREPARE_PACE_KEY) || "{}");
+    pace[paceKey(output)] = Math.round(msPerFace);
+    localStorage.setItem(PREPARE_PACE_KEY, JSON.stringify(pace));
+  } catch {
+    // The estimate is a nicety; without storage it is just not shown.
+  }
+}
+
+// One line above "Prepare print files": what was found, what was not, and
+// roughly how long preparing will take with the chosen settings.
+function updatePrepareSummary() {
+  if (!prepareSummary) return;
+  const searches = getQueries().length;
+  const notFound = results.querySelectorAll(".error-result").length;
+  if (foundCards.length === 0) {
+    prepareSummary.textContent = searches === 0
+      ? "Add cards to your list to get started."
+      : notFound
+        ? `${notFound} not found. Fix or remove them in the results below.`
+        : `${searches} ${searches === 1 ? "search" : "searches"} ready. Search to see what's found.`;
+    return;
+  }
+  const faces = foundCards.reduce((sum, { card }) => sum + cardFaces(card).length, 0);
+  const parts = [
+    `${foundCards.length} ${foundCards.length === 1 ? "card" : "cards"}`,
+  ];
+  if (faces !== foundCards.length) parts.push(`${faces} print files`);
+  if (notFound) parts.push(`${notFound} not found`);
+  const msPerFace = readPrepareCost(getOutputOptions());
+  if (msPerFace) {
+    const total = msPerFace * faces;
+    parts.push(total < 60000 ? "under a minute to prepare" : `about ${formatDuration(total)} to prepare`);
+  }
+  prepareSummary.textContent = parts.join(" · ");
 }
 
 function setStatus(message, kind = "info") {
@@ -805,9 +866,94 @@ function makeCardResult(card, query, note = "") {
 function appendError(query, error) {
   const item = document.createElement("article");
   item.className = "error-result";
+  item.dataset.query = query;
   appendText(item, "strong", "", `Could not find: ${query}`);
   appendText(item, "p", "", error.message || String(error));
+  const actions = document.createElement("div");
+  actions.className = "error-actions";
+  const remove = appendText(actions, "button", "button button-ghost button-sm", "Remove from list");
+  remove.type = "button";
+  remove.addEventListener("click", () => removeMissingQuery(query, item));
+  item.append(actions);
   results.append(item);
+  // A network failure is not a misspelling; only look up names for misses.
+  if (!(error instanceof ScryfallFetchError)) showNameSuggestions(query, item, actions);
+}
+
+async function showNameSuggestions(query, item, actions) {
+  let names;
+  try {
+    names = await fetchNameSuggestions(query, undefined, {
+      beforeFetch: waitForScryfallRequest,
+    });
+  } catch {
+    return;
+  }
+  if (!names.length || !item.isConnected) return;
+  const label = document.createElement("span");
+  label.className = "error-suggest-label";
+  label.textContent = "Did you mean";
+  const list = document.createElement("div");
+  list.className = "error-suggestions";
+  for (const name of names) {
+    const button = appendText(list, "button", "button button-secondary button-sm", name);
+    button.type = "button";
+    button.disabled = activeController !== null;
+    button.addEventListener("click", () => useSuggestedName(query, name, item));
+  }
+  actions.before(label, list);
+}
+
+// Swaps one line of the search list without discarding the other results.
+function replaceQueryLine(query, replacement) {
+  const searchKeyWasCurrent = cachedSearchKey === JSON.stringify(getQueries());
+  const lines = queryInput.value.split(/\r?\n/);
+  const index = lines.findIndex(
+    (line) => line.trim().toLocaleLowerCase() === query.toLocaleLowerCase(),
+  );
+  if (index < 0) return false;
+  if (replacement === null) lines.splice(index, 1);
+  else lines[index] = replacement;
+  queryInput.value = lines.join("\n");
+  saveSearches();
+  if (searchKeyWasCurrent) cachedSearchKey = JSON.stringify(getQueries());
+  return true;
+}
+
+function removeMissingQuery(query, item) {
+  if (activeController) return;
+  replaceQueryLine(query, null);
+  item.remove();
+  if (results.childElementCount === 0) appendEmptyState();
+  setStatus(`Removed “${query}” from your list.`, "info");
+  updateQueryCount();
+}
+
+async function useSuggestedName(query, name, item) {
+  if (activeController) return;
+  for (const button of item.querySelectorAll("button")) button.disabled = true;
+  setStatus(`Looking up ${name}…`);
+  let card;
+  try {
+    card = await findCard(name, undefined, { beforeFetch: waitForScryfallRequest });
+  } catch (error) {
+    for (const button of item.querySelectorAll("button")) button.disabled = false;
+    setStatus(`Could not load ${name}: ${error.message}`, "error");
+    return;
+  }
+  if (!item.isConnected) return;
+  const alreadyFound = foundCards.some((result) => result.card.id === card.id);
+  if (!replaceQueryLine(query, alreadyFound ? null : name)) return;
+  if (alreadyFound) {
+    item.remove();
+    setStatus(`${name} is already in your results, so “${query}” was removed.`, "info");
+  } else {
+    foundCards.push({ card, query: name });
+    item.replaceWith(makeCardResult(card, name));
+    setStatus(`Replaced “${query}” with ${name}.`, "success");
+  }
+  reconcilePreparedResults(getQueries());
+  updateQueryCount();
 }
 
 function appendEmptyState() {
@@ -2131,21 +2277,23 @@ async function prepareAllImages() {
   prepareProgressMeta.hidden = true;
   pruneBaseImages();
   updateSelectionControls();
-  updateQueryCount();
   const { completed, failed } = batch;
   const cpuMessage = batch.usedCpu
     ? " AI upscaling ran on the CPU because this browser does not offer WebGPU; " +
       "current Chrome, Edge and Safari use the GPU and are much faster."
     : "";
+  if (signal.aborted || failed > 0) updateQueryCount();
   if (signal.aborted) {
     preparedStatus.textContent = `Cancelled. ${completed} prepared, ${failed} failed.`;
   } else if (failed > 0) {
     preparedStatus.textContent =
       `Finished: ${completed} prepared, ${failed} failed.${cpuMessage}`;
   } else {
+    if (completed > 0) savePrepareCost(output, (performance.now() - startedAt) / completed);
     const retainedMessage = retained > 0 ? ` ${retained} already prepared.` : "";
     const parallelMessage = batch.peakRunning > 1 ? `, up to ${batch.peakRunning} at a time` : "";
     const backend = output.upscaler === RESIZE_ONLY ? null : aiBackend;
+    updateQueryCount();
     preparedStatus.textContent =
       `Finished: ${completed} ${completed === 1 ? "image" : "images"} prepared in ` +
       `${formatDuration(performance.now() - startedAt)}${parallelMessage} ` +
@@ -2177,7 +2325,7 @@ async function searchCards() {
   if (sanitized.type === "deck-list" && sanitized.queries.length === 0) {
     reconcilePreparedResults([]);
     setStatus(
-      `No usable deck rows found. Use rows like 1x Card Name (SET) with an optional collector number.${sanitized.skippedLines.length ? ` ${sanitized.skippedLines.length} line(s) were skipped.` : ""}`,
+      `No card rows found. Rows should look like 4 Lightning Bolt or 1x Sol Ring (CMM) 395.${sanitized.skippedLines.length ? ` ${sanitized.skippedLines.length} line(s) were skipped.` : ""}`,
       "error",
     );
     return;
@@ -2205,6 +2353,9 @@ async function searchCards() {
     searchNotes.push(
       `${sanitized.setOnlyCount} name-and-set row(s) have no collector number; verify the selected printing.`,
     );
+  }
+  if (sanitized.skippedSectionCopies > 0) {
+    searchNotes.push(`Left out ${sanitized.skippedSectionCopies} maybeboard card(s).`);
   }
   if (sanitized.type === "deck-list" && sanitized.skippedLines.length > 0) {
     searchNotes.push(
@@ -2484,59 +2635,132 @@ results.addEventListener("click", (event) => {
 });
 prepareButton.addEventListener("click", prepareAllImages);
 stampRemovalToggle.addEventListener("change", updateQueryCount);
-upscalerSelect.addEventListener("change", saveOutputSettings);
-outputDpiSelect.addEventListener("change", saveOutputSettings);
+upscalerSelect.addEventListener("change", () => {
+  saveOutputSettings();
+  updatePrepareSummary();
+});
+outputDpiSelect.addEventListener("change", () => {
+  saveOutputSettings();
+  updatePrepareSummary();
+});
 selectAllButton.addEventListener("click", toggleSelectAllOutputs);
 downloadAllButton.addEventListener("click", downloadAllImages);
 cancelButton.addEventListener("click", () => activeController?.abort());
 exportButton.addEventListener("click", exportSearches);
 downloadSelectedButton.addEventListener("click", downloadSelectedImages);
+function describeDeckImport(imported, source) {
+  const count = imported.cards.length;
+  const notes = [];
+  if (imported.duplicateCopies) {
+    notes.push(
+      `Collapsed ${imported.duplicateCopies} duplicate ${imported.duplicateCopies === 1 ? "copy" : "copies"}.`,
+    );
+  }
+  const nameOnly = imported.cards.filter(({ hasSetCode }) => !hasSetCode).length;
+  const setOnly = imported.cards.filter(
+    ({ hasSetCode, hasCollectorNumber }) => hasSetCode && !hasCollectorNumber,
+  ).length;
+  if (nameOnly) {
+    notes.push(
+      `${nameOnly} ${nameOnly === 1 ? "row has" : "rows have"} no set, so Scryfall's default printing will be used.`,
+    );
+  }
+  if (setOnly) {
+    notes.push(
+      `${setOnly} ${setOnly === 1 ? "row has" : "rows have"} no collector number; check the printing in the results.`,
+    );
+  }
+  if (imported.skippedSectionCopies) {
+    notes.push(`Left out ${imported.skippedSectionCopies} maybeboard ${imported.skippedSectionCopies === 1 ? "card" : "cards"}.`);
+  }
+  if (imported.skippedLines.length) {
+    const sample = imported.skippedLines.slice(0, 2).map((line) => `"${line}"`).join(", ");
+    notes.push(
+      `Skipped ${imported.skippedLines.length} unrecognized ${imported.skippedLines.length === 1 ? "line" : "lines"} (${sample}${imported.skippedLines.length > 2 ? ", …" : ""}).`,
+    );
+  }
+  return {
+    message: `Added ${count} unique ${count === 1 ? "card" : "cards"} from ${source}.${notes.length ? ` ${notes.join(" ")}` : ""}`,
+    kind: imported.skippedLines.length ? "error" : nameOnly || setOnly ? "info" : "success",
+  };
+}
+
+function applyQueryText(text) {
+  queryInput.value = text;
+  saveSearches();
+  invalidateSearchResults();
+}
+
+function importDeckText(text, source) {
+  const imported = parseDeckText(text);
+  if (imported.type !== "deck-list") {
+    applyQueryText(text);
+    setStatus(`Imported ${source}.`, "success");
+    return;
+  }
+  if (imported.cards.length === 0) {
+    throw new Error("No card rows found. Rows should look like 4 Lightning Bolt or 1x Sol Ring (CMM) 395.");
+  }
+  applyQueryText(imported.cards.map(({ query }) => query).join("\n"));
+  const { message, kind } = describeDeckImport(imported, source);
+  setStatus(message, kind);
+}
+
+async function importDeckFile(file) {
+  try {
+    importDeckText(await file.text(), file.name);
+  } catch (error) {
+    setStatus(`Could not import ${file.name}: ${error.message}`, "error");
+  }
+}
+
 importInput.addEventListener("change", async () => {
   const [file] = importInput.files || [];
   if (!file) return;
-  try {
-    const imported = parseDeckText(await file.text());
-    if (imported.type === "deck-list") {
-      if (imported.cards.length === 0) {
-        throw new Error(
-          "No cards with set codes found. Export rows like 1x Card Name (SET); include collector numbers when available to identify exact printings.",
-        );
-      }
-      queryInput.value = imported.cards.map(({ query }) => query).join("\n");
-      saveSearches();
-      invalidateSearchResults();
-      const duplicateMessage = imported.duplicateCopies
-        ? ` Collapsed ${imported.duplicateCopies} duplicate ${imported.duplicateCopies === 1 ? "copy" : "copies"}.`
-        : "";
-      const setOnlyCount = imported.cards.filter(
-        ({ hasCollectorNumber }) => !hasCollectorNumber,
-      ).length;
-      const setOnlyMessage = setOnlyCount
-        ? ` ${setOnlyCount} row(s) had no collector number; verify the selected printing in the results.`
-        : "";
-      const skippedMessage = imported.skippedLines.length
-        ? ` Skipped ${imported.skippedLines.length} line(s) without a set code.`
-        : "";
-      setStatus(
-        `Imported ${imported.cards.length} unique ${imported.cards.length === 1 ? "card" : "cards"} from ${file.name}.${duplicateMessage}${setOnlyMessage}${skippedMessage}`,
-        imported.skippedLines.length
-          ? "error"
-          : setOnlyCount
-            ? "info"
-            : "success",
-      );
-      return;
-    }
+  await importDeckFile(file);
+  importInput.value = "";
+});
 
-    queryInput.value = imported.text;
-    saveSearches();
-    invalidateSearchResults();
-    setStatus(`Imported ${file.name}.`, "success");
-  } catch (error) {
-    setStatus(`Could not import ${file.name}: ${error.message}`, "error");
-  } finally {
-    importInput.value = "";
+// Pasted deck exports (Moxfield, Archidekt, Arena, MTGO, …) are converted
+// to one search per card straight away, at the cursor, so the box shows what
+// will be searched and anything already typed is left alone.
+queryInput.addEventListener("paste", (event) => {
+  const text = event.clipboardData?.getData("text/plain");
+  if (!text || activeController) return;
+  const imported = parseDeckText(text);
+  if (imported.type !== "deck-list" || imported.cards.length === 0) return;
+  event.preventDefault();
+  const queries = imported.cards.map(({ query }) => query).join("\n");
+  const { selectionStart, selectionEnd, value } = queryInput;
+  const before = value.slice(0, selectionStart);
+  const after = value.slice(selectionEnd);
+  const lead = before && !before.endsWith("\n") ? "\n" : "";
+  const trail = after && !after.startsWith("\n") ? "\n" : "";
+  queryInput.setRangeText(`${lead}${queries}${trail}`, selectionStart, selectionEnd, "end");
+  queryInput.dispatchEvent(new Event("input"));
+  const { message, kind } = describeDeckImport(imported, "your pasted list");
+  setStatus(message, kind);
+});
+
+// Drop a decklist file onto the card list.
+const cardListPanel = queryInput.closest(".panel") || queryInput;
+cardListPanel.addEventListener("dragover", (event) => {
+  if (activeController || !event.dataTransfer?.types.includes("Files")) return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect = "copy";
+  cardListPanel.classList.add("is-drop-target");
+});
+cardListPanel.addEventListener("dragleave", (event) => {
+  if (!cardListPanel.contains(event.relatedTarget)) {
+    cardListPanel.classList.remove("is-drop-target");
   }
+});
+cardListPanel.addEventListener("drop", async (event) => {
+  cardListPanel.classList.remove("is-drop-target");
+  const [file] = event.dataTransfer?.files || [];
+  if (!file || activeController) return;
+  event.preventDefault();
+  await importDeckFile(file);
 });
 
 document.addEventListener("keydown", (event) => {

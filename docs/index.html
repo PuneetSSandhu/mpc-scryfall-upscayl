@@ -57,10 +57,74 @@
         }
       }
     </script>
+    <script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    {
+      "@type": "Question",
+      "name": "Is it free, and does my list get uploaded?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Yes, it's free. Everything runs in your browser: your list, the image processing and the upscaling. The only things sent anywhere are card searches to Scryfall and anonymous visit statistics to Google Analytics."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Why can't it find some of my cards?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Usually a typo, a missing apostrophe or comma, or a set code Scryfall doesn't recognise. Cards that aren't found show suggested names you can pick with one click, or you can remove them. You can also write a Scryfall search, such as Lightning Bolt s:m10."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Which resolution should I choose?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "600 DPI is a good default: sharper than Scryfall's original scans and quick to prepare. 300 DPI matches the scans exactly and is fastest. 800 DPI and above make larger files and take longer, for little visible gain on most cards."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Why is preparing slow, or slower on my computer?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "AI upscaling runs on your graphics card through WebGPU when the browser offers it, and on the processor otherwise, which is much slower. The first AI run also downloads the upscaling model (about 36 MB). After a batch finishes, the summary above Prepare print files estimates how long the next one will take on your device."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "How do double-faced cards work?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Each face becomes its own image, with front and back in the file name. In MakePlayingCards, upload the front image as a card's front and the back image as that same card's back."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Which MakePlayingCards product and card stock should I pick?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Choose poker-size playing cards (2.5 × 3.5 inches). Card stock is a matter of taste: compare MPC's stock options and finishes on their site before ordering, and consider a small test order first."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Can I use proxies in tournaments?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Proxies are for casual play and playtesting with people who agree to them. Sanctioned tournaments don't allow them, and proxies must never be sold or passed off as real cards."
+      }
+    }
+  ]
+}
+    </script>
     <link rel="icon" href="./favicon.svg?v=3" type="image/svg+xml">
     <script src="./theme.js?v=3"></script>
-    <link rel="stylesheet" href="./styles.css?v=31">
-    <script type="module" src="./app.js?v=98"></script>
+    <link rel="stylesheet" href="./styles.css?v=33">
+    <script type="module" src="./app.js?v=100"></script>
   </head>
   <body>
     <div class="page-shell">
@@ -77,6 +141,7 @@
         </a>
         <nav class="header-nav" aria-label="Primary navigation">
           <a class="header-link" href="#tutorial-section">Guide</a>
+          <a class="header-link" href="#faq-section">FAQ</a>
           <a
             class="header-link"
             href="https://scryfall.com"
@@ -130,9 +195,15 @@
               <details class="tips">
                 <summary>Search tips</summary>
                 <p>
-                  Paste or import an export from Moxfield, Archidekt, or another
-                  deck service. Set codes narrow the printing and collector
-                  numbers pick an exact one; duplicate copies are collapsed.
+                  Paste a decklist straight from Moxfield, Archidekt, Arena,
+                  MTGO or any deck site, or drop a <code>.txt</code> file on
+                  this panel. Plain rows like <code>4 Lightning Bolt</code> use
+                  Scryfall's default printing; add a set code and collector
+                  number (<code>1 Sol Ring (CMM) 395</code>) to pick an exact
+                  one. Copies are collapsed to one file, and maybeboard cards
+                  are left out.
+                </p>
+                <p>
                   Scryfall syntax such as <code>Lightning Bolt s:m10</code> works
                   too, and a broader search uses its first match.
                 </p>
@@ -195,6 +266,7 @@
               </p>
             </div>
 
+            <p id="prepare-summary" class="prepare-summary" aria-live="polite">Add cards to your list to get started.</p>
             <button id="prepare-button" class="button button-primary button-block" type="button" disabled>
               Prepare print files
             </button>
@@ -306,16 +378,17 @@
             <li>
               <strong>Build the card list</strong>
               <p>
-                Paste card names, Moxfield or Archidekt exports, or Scryfall
-                searches into the <b>Card list</b>. Set codes and collector
-                numbers can select a specific printing.
+                Paste card names, a decklist copied from Moxfield, Archidekt,
+                Arena or MTGO, or Scryfall searches into the <b>Card list</b>.
+                Set codes and collector numbers can select a specific printing.
               </p>
             </li>
             <li>
               <strong>Search and confirm printings</strong>
               <p>
                 Select <b>Search cards</b>, then check each card and change its
-                printing from the dropdown if needed. Double-faced cards have a
+                printing from the dropdown if needed. If a name isn't found, pick
+                one of the suggested names or remove it. Double-faced cards have a
                 separate front and back face.
               </p>
             </li>
@@ -365,6 +438,42 @@
               between the yellow bleed border and the red safe line may be cut.
             </p>
           </aside>
+        </section>
+
+        <section id="faq-section" class="panel guide faq" aria-labelledby="faq-heading">
+          <div class="section-header">
+            <h2 id="faq-heading">Questions and answers</h2>
+          </div>
+          <div class="faq-list">
+            <details class="faq-item">
+              <summary>Is it free, and does my list get uploaded?</summary>
+              <p>Yes, it's free. Everything runs in your browser: your list, the image processing and the upscaling. The only things sent anywhere are card searches to Scryfall and anonymous visit statistics to Google Analytics.</p>
+            </details>
+            <details class="faq-item">
+              <summary>Why can't it find some of my cards?</summary>
+              <p>Usually a typo, a missing apostrophe or comma, or a set code Scryfall doesn't recognise. Cards that aren't found show suggested names you can pick with one click, or you can remove them. You can also write a Scryfall search, such as <code>Lightning Bolt s:m10</code>.</p>
+            </details>
+            <details class="faq-item">
+              <summary>Which resolution should I choose?</summary>
+              <p>600 DPI is a good default: sharper than Scryfall's original scans and quick to prepare. 300 DPI matches the scans exactly and is fastest. 800 DPI and above make larger files and take longer, for little visible gain on most cards.</p>
+            </details>
+            <details class="faq-item">
+              <summary>Why is preparing slow, or slower on my computer?</summary>
+              <p>AI upscaling runs on your graphics card through WebGPU when the browser offers it, and on the processor otherwise, which is much slower. The first AI run also downloads the upscaling model (about 36 MB). After a batch finishes, the summary above <b>Prepare print files</b> estimates how long the next one will take on your device.</p>
+            </details>
+            <details class="faq-item">
+              <summary>How do double-faced cards work?</summary>
+              <p>Each face becomes its own image, with front and back in the file name. In MakePlayingCards, upload the front image as a card's front and the back image as that same card's back.</p>
+            </details>
+            <details class="faq-item">
+              <summary>Which MakePlayingCards product and card stock should I pick?</summary>
+              <p>Choose poker-size playing cards (2.5 × 3.5 inches). Card stock is a matter of taste: compare MPC's stock options and finishes on their site before ordering, and consider a small test order first.</p>
+            </details>
+            <details class="faq-item">
+              <summary>Can I use proxies in tournaments?</summary>
+              <p>Proxies are for casual play and playtesting with people who agree to them. Sanctioned tournaments don't allow them, and proxies must never be sold or passed off as real cards.</p>
+            </details>
+          </div>
         </section>
       </main>
 

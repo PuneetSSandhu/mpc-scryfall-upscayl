@@ -574,3 +574,45 @@ export async function fetchScryfallPrintings(
   printingsCache.set(cacheKey, printings);
   return [...printings];
 }
+
+// The card-name part of a query: "Lightnig Bolt set:m10 cn:146" -> "Lightnig Bolt".
+export function queryCardName(query) {
+  const name = String(query)
+    .split(/\s+(?=[a-z]+(?:[=<>]|:(?!\s)))/i)[0]
+    .replace(/^!/, "")
+    .replace(/^"(.*)"$/, "$1")
+    .trim();
+  return /[=<>]|:(?!\s)/.test(name) ? "" : name;
+}
+
+// Up to `limit` real card names close to a query that found nothing, from
+// Scryfall's autocomplete. A typo in the first word can hide every match,
+// so the longest word is tried on its own when the whole name finds none.
+export async function fetchNameSuggestions(
+  query,
+  signal,
+  { fetchImpl = fetch, beforeFetch = async () => {}, limit = 4 } = {},
+) {
+  const name = queryCardName(query);
+  if (name.length < 2) return [];
+  const attempts = [name];
+  const longestWord = name
+    .split(/[\s,]+/)
+    .sort((a, b) => b.length - a.length)[0];
+  if (longestWord && longestWord !== name && longestWord.length >= 4) {
+    attempts.push(longestWord);
+  }
+  for (const attempt of attempts) {
+    const params = new URLSearchParams({ q: attempt });
+    const data = await fetchScryfallJson(
+      `${API_ROOT}/cards/autocomplete?${params}`,
+      signal,
+      { fetchImpl, beforeFetch },
+    );
+    const names = (data.data || []).filter(
+      (candidate) => candidate.toLowerCase() !== name.toLowerCase(),
+    );
+    if (names.length) return names.slice(0, limit);
+  }
+  return [];
+}
