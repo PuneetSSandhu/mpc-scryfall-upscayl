@@ -4,7 +4,7 @@ import {
   applyCardMasks,
   prepareCardImage,
   RESIZE_ONLY,
-} from "./image-processing.js?v=66";
+} from "./image-processing.js?v=67";
 import { AI_UPSCALERS, DEFAULT_UPSCALER } from "./ai-upscaler.mjs?v=1";
 import { planWorkerCount } from "./parallelism.mjs?v=1";
 import { WorkerPool } from "./worker-pool.mjs?v=1";
@@ -40,6 +40,8 @@ import {
 const STORAGE_KEY = "mpc-scryfall-library-searches-v1";
 const OUTPUT_SETTINGS_KEY = "mpc-scryfall-output-settings-v1";
 const WORKER_IDLE_TIMEOUT_MS = 300000;
+// A scan still downloading after this long is reported as slow.
+const SLOW_DOWNLOAD_MS = 15000;
 const RATE_LIMIT_DELAY_MS = 750;
 // How long a ZIP's object URL stays valid after its download starts.
 const ZIP_URL_LIFETIME_MS = 60000;
@@ -64,6 +66,8 @@ const searchProgress = document.querySelector("#search-progress");
 const preparedSection = document.querySelector("#prepared-section");
 const preparedStatus = document.querySelector("#prepared-status");
 const prepareProgress = document.querySelector("#prepare-progress");
+const prepareProgressMeta = document.querySelector("#prepare-progress-meta");
+const searchProgressMeta = document.querySelector("#search-progress-meta");
 const preparedResults = document.querySelector("#prepared-results");
 const selectionCount = document.querySelector("#selection-count");
 const selectAllButton = document.querySelector("#select-all-button");
@@ -161,31 +165,100 @@ function setStatus(message, kind = "info") {
   status.dataset.kind = kind;
 }
 
+// Estimates time left from the pace so far. Silent until there is enough
+// history for the guess to mean something.
+function makeProgressClock(initialDone = 0) {
+  return { startedAt: performance.now(), initialDone };
+}
+
+function estimateRemaining(clock, done, total) {
+  const progressed = done - clock.initialDone;
+  const elapsed = performance.now() - clock.startedAt;
+  if (progressed <= 0 || elapsed < 3000 || done >= total) return "";
+  const remaining = (elapsed / progressed) * (total - done);
+  return remaining < 5000 ? "a few seconds left" : `about ${formatDuration(remaining)} left`;
+}
+
+// A count, a percentage and any extra details under a progress bar.
+function renderProgressMeta(meta, { done, total, unit, details = [] }) {
+  const percent = total > 0 ? Math.floor((Math.min(done, total) / total) * 100) : 0;
+  meta.hidden = false;
+  meta.replaceChildren();
+  const count = document.createElement("strong");
+  count.textContent = `${Math.floor(done)} of ${total} ${unit}`;
+  meta.append(count, ` · ${percent}%`);
+  for (const detail of details.filter(Boolean)) meta.append(` · ${detail}`);
+}
+
+const searchMeter = {
+  clock: null,
+  found: 0,
+  failed: 0,
+  countdownTimer: null,
+};
+
+function stopSearchCountdown() {
+  clearInterval(searchMeter.countdownTimer);
+  searchMeter.countdownTimer = null;
+}
+
 function updateSearchProgress(completed, total, waiting = false) {
   if (!activeController || total <= 0) {
+    stopSearchCountdown();
     searchProgress.hidden = true;
+    searchProgressMeta.hidden = true;
     delete searchProgress.dataset.waiting;
     return;
   }
 
   searchProgress.hidden = false;
   searchProgress.max = total;
+  searchMeter.clock ??= makeProgressClock(completed);
+  const details = [
+    `${searchMeter.found} found`,
+    searchMeter.failed ? `${searchMeter.failed} failed` : "",
+  ];
   if (waiting) {
-    searchProgress.removeAttribute("value");
+    // Keeps the bar's position, striped, instead of an indeterminate bar
+    // that hides how far the search got.
+    searchProgress.value = Math.min(completed, total);
     searchProgress.dataset.waiting = "true";
-    return;
+    details.push("paused");
+  } else {
+    stopSearchCountdown();
+    searchProgress.value = Math.min(completed, total);
+    delete searchProgress.dataset.waiting;
+    details.push(estimateRemaining(searchMeter.clock, completed, total));
   }
+  renderProgressMeta(searchProgressMeta, { done: completed, total, unit: "cards", details });
+}
 
-  searchProgress.value = Math.min(completed, total);
-  delete searchProgress.dataset.waiting;
+// Counts down a retry wait in the status line, once a second.
+function showSearchRetry(retry, completed, total) {
+  stopSearchCountdown();
+  updateSearchProgress(completed, total, true);
+  const endsAt = Date.now() + retry.delayMs;
+  const render = () => {
+    const delayMs = Math.max(0, endsAt - Date.now());
+    setStatus(describeRetry({ ...retry, delayMs }), "warning");
+    if (delayMs <= 0) stopSearchCountdown();
+  };
+  render();
+  searchMeter.countdownTimer = setInterval(render, 1000);
 }
 
 function describeRetry({ reason, retryNumber, maxRetries, delayMs }) {
   const delaySeconds = Math.ceil(delayMs / 1000);
   if (reason === "rate-limit") {
-    return `Scryfall is rate-limiting requests. Waiting ${delaySeconds}s before automatically resuming.`;
+    return delaySeconds > 0
+      ? `Scryfall asked us to slow down. Resuming in ${delaySeconds}s…`
+      : "Resuming…";
   }
-  return `Scryfall's response is unavailable to the browser. Retrying in ${delaySeconds}s (${retryNumber}/${maxRetries}); this may be a network/CORS issue or a hidden rate-limit response.`;
+  const attempt = `attempt ${retryNumber + 1} of ${maxRetries + 1}`;
+  return delaySeconds > 0
+    ? `Couldn't reach Scryfall. Retrying in ${delaySeconds}s (${attempt}). ` +
+        "Scryfall may be down or busy, or your connection may have dropped."
+    : `Retrying Scryfall (${attempt})…`;
 }
 
 function saveSearches() {
@@ -1448,7 +1521,7 @@ function makePreparedError(label, error) {
 // worker running it.
 const imagePool = new WorkerPool({
   createWorker: () =>
-    new Worker(new URL("./image-worker.js?v=66", import.meta.url), { type: "module" }),
+    new Worker(new URL("./image-worker.js?v=67", import.meta.url), { type: "module" }),
   stallTimeoutMs: WORKER_IDLE_TIMEOUT_MS,
   stallMessage: "Image processing stopped responding. Try again, or choose Standard resize.",
 });
@@ -1723,13 +1796,21 @@ function renderBatchProgress(batch) {
   const active = activeJobCount(batch);
   let partial = 0;
   let loadingModel = false;
-  for (const progress of running.values()) {
+  let slowDownloads = 0;
+  const now = performance.now();
+  for (const [job, progress] of running) {
     partial += progressFraction(progress);
     loadingModel ||= progress.phase === "loading-model";
+    const slow = progress.phase === "downloading" && now - progress.since > SLOW_DOWNLOAD_MS;
+    slowDownloads += slow;
+    const bar = job.placeholder.querySelector("progress");
+    if (slow) bar.dataset.waiting = "true";
+    else delete bar.dataset.waiting;
   }
   prepareProgress.hidden = false;
   prepareProgress.max = total;
   prepareProgress.value = Math.min(total, done + partial);
+  batch.clock ??= makeProgressClock();
 
   let activity = "";
   // Only the page's first load downloads the model; workers added later
@@ -1744,11 +1825,29 @@ function renderBatchProgress(batch) {
         : aiBackend === "wasm"
           ? " on the CPU (this browser has no WebGPU, so this is slower)"
           : "";
-    activity = ` ${active} in progress${device}…`;
+    activity = `Working on ${active} ${active === 1 ? "image" : "images"}${device}…`;
   }
-  preparedStatus.textContent =
-    `Preparing ${total} ${total === 1 ? "image" : "images"}: ${done} done` +
-    `${failed > 0 ? ` (${failed} failed)` : ""}.${activity}`;
+  if (slowDownloads > 0) {
+    activity = `Scryfall's image server is slow to respond; still waiting on ` +
+      `${slowDownloads} ${slowDownloads === 1 ? "scan" : "scans"}. ` +
+      "They continue automatically when they arrive.";
+  }
+  preparedStatus.dataset.kind = slowDownloads > 0 ? "warning" : "info";
+  preparedStatus.textContent = activity.trim() ||
+    (done < total ? "Waiting for a free worker…" : "Finishing…");
+  renderProgressMeta(prepareProgressMeta, {
+    done,
+    total,
+    unit: total === 1 ? "image" : "images",
+    details: [
+      failed > 0 ? `${failed} failed` : "",
+      // Needs one whole image done: early partial progress (a scan still
+      // downloading) says little about the pace.
+      done > 0 && slowDownloads === 0
+        ? estimateRemaining(batch.clock, done + partial, total)
+        : "",
+    ],
+  });
 }
 
 // Progress messages can arrive many times a second from several workers, so
@@ -1789,7 +1888,9 @@ async function prepareBatchJob(job, batch, { stampOptions, copyrightRemoval }, s
   } = job;
   const { output } = batch;
   const track = (progress) => {
-    batch.running.set(job, progress);
+    const previous = batch.running.get(job);
+    const since = previous?.phase === progress.phase ? previous.since : performance.now();
+    batch.running.set(job, { ...progress, since });
     batch.peakRunning = Math.max(batch.peakRunning, activeJobCount(batch));
     updatePlaceholder(placeholder, progress);
     scheduleBatchRender(batch);
@@ -1991,10 +2092,15 @@ async function prepareAllImages() {
   const startedAt = performance.now();
   imagePool.size = preparedWorkerCount(output, jobs.length);
   renderBatchProgress(batch);
+  // Keeps the time left and slow-download notices current between
+  // progress messages.
+  const ticker = setInterval(() => scheduleBatchRender(batch), 1000);
 
   const settings = { stampOptions, copyrightRemoval };
   await Promise.allSettled(jobs.map((job) => prepareBatchJob(job, batch, settings, signal)));
   batch.finished = true;
+  clearInterval(ticker);
+  delete preparedStatus.dataset.kind;
 
   // Faces left unprepared by cancelling lose their placeholders.
   for (const job of jobs) job.placeholder.remove();
@@ -2011,6 +2117,7 @@ async function prepareAllImages() {
   activeController = null;
   cancelButton.hidden = true;
   prepareProgress.hidden = true;
+  prepareProgressMeta.hidden = true;
   pruneBaseImages();
   updateSelectionControls();
   updateQueryCount();
@@ -2138,6 +2245,14 @@ async function searchCards() {
 
   let found = completedQueries.size;
   let failed = 0;
+  searchMeter.clock = null;
+  searchMeter.found = found;
+  searchMeter.failed = 0;
+  const countResults = () => {
+    searchMeter.found = found;
+    searchMeter.failed = failed;
+    return found + failed;
+  };
   let duplicateCards = 0;
   let stopReason = null;
   let cacheHits = 0;
@@ -2160,17 +2275,10 @@ async function searchCards() {
       setStatus(`Fetching ${batchableQueries.length} set-specific searches in batches…`);
       try {
         const batch = await fetchScryfallCardsBatch(batchableQueries, signal, {
-          onRetry: (retry) => {
-            updateSearchProgress(found + failed, queries.length, true);
-            setStatus(
-              `${describeRetry(retry)} ${found + failed} of ${queries.length} cards completed.`,
-            );
-          },
+          onRetry: (retry) => showSearchRetry(retry, countResults(), queries.length),
           onProgress: ({ completedQueries }) => {
-            updateSearchProgress(
-              found + failed + completedQueries,
-              queries.length,
-            );
+            setStatus(`Looking up ${batchableQueries.length} set-specific cards in batches…`);
+            updateSearchProgress(countResults() + completedQueries, queries.length);
           },
           onCacheHit: () => {
             cacheHits += 1;
@@ -2220,7 +2328,8 @@ async function searchCards() {
       const query = queries[index];
       if (completedQueries.has(query)) continue;
       if (batchStopped && !batchResults.has(query)) continue;
-      setStatus(`Searching ${index + 1} of ${queries.length}: ${query}`);
+      setStatus(`Searching: ${query}`);
+      updateSearchProgress(countResults(), queries.length);
 
       try {
         const card = batchResults.has(query)
@@ -2235,12 +2344,7 @@ async function searchCards() {
                     `Persistent card cache unavailable (${error.message}); using Scryfall directly.`;
                 }
               },
-              onRetry: (retry) => {
-                updateSearchProgress(found + failed, queries.length, true);
-                setStatus(
-                  `${describeRetry(retry)} ${found + failed} of ${queries.length} cards completed.`,
-                );
-              },
+              onRetry: (retry) => showSearchRetry(retry, countResults(), queries.length),
               beforeFetch: waitForScryfallRequest,
               onFuzzyMatch: ({ name }) => {
                 fuzzyMatches += 1;
@@ -2270,12 +2374,12 @@ async function searchCards() {
         completedQueries.add(query);
         results.append(makeCardResult(card, query, matchNotes.get(query)));
         found += 1;
-        updateSearchProgress(found + failed, queries.length);
+        updateSearchProgress(countResults(), queries.length);
       } catch (error) {
         if (error.name === "AbortError") break;
         appendError(query, error);
         failed += 1;
-        updateSearchProgress(found + failed, queries.length);
+        updateSearchProgress(countResults(), queries.length);
         if (error instanceof ScryfallFetchError) {
           stopReason = error;
           break;
@@ -2285,8 +2389,7 @@ async function searchCards() {
   } finally {
     activeController = null;
     cancelButton.hidden = true;
-    searchProgress.hidden = true;
-    delete searchProgress.dataset.waiting;
+    updateSearchProgress(0, 0);
     updateQueryCount();
   }
 
@@ -2306,7 +2409,7 @@ async function searchCards() {
     (cacheWarning ? ` ${cacheWarning}` : "");
   if (stopReason instanceof ScryfallFetchError) {
     setStatus(
-      `The browser could not read Scryfall's response after several retries. This may be a network/CORS problem or a rate-limit response whose status was hidden. ${found} found, ${failed} failed. Click Search to resume the remaining cards.${finalSearchNote}`,
+      `Couldn't reach Scryfall after several tries, so the search stopped. Scryfall may be down for maintenance or busy; check scryfall.com, then click Search to pick up where this left off. ${found} found, ${failed} failed. Click Search to resume the remaining cards.${finalSearchNote}`,
       "error",
     );
   } else if (signal.aborted) {

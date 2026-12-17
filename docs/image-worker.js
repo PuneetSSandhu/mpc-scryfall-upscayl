@@ -1,4 +1,4 @@
-import { applyCardMasks, prepareCardImage } from "./image-processing.js?v=66";
+import { applyCardMasks, prepareCardImage } from "./image-processing.js?v=67";
 
 // The page runs a pool of these workers (worker-pool.mjs) to prepare several
 // cards at once. Each worker keeps its AI model and GPU shaders loaded

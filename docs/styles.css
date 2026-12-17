@@ -23,6 +23,7 @@
   --accent-soft: rgb(240 189 103 / 12%);
   --success: #8fdcc4;
   --danger: #ef8f97;
+  --warning: #f5a06b;
   --danger-surface: #2f1b21;
   --danger-border: #7a3e46;
 
@@ -602,6 +603,10 @@ textarea:disabled {
   color: var(--danger);
 }
 
+.status[data-kind="warning"] {
+  color: var(--warning);
+}
+
 .status[data-kind="success"] {
   color: var(--success);
 }
@@ -642,6 +647,53 @@ textarea:disabled {
 .search-progress::-moz-progress-bar {
   border-radius: 999px;
   background: var(--accent);
+}
+
+.status-group .search-progress {
+  height: 8px;
+}
+
+.search-progress::-webkit-progress-value {
+  transition: width 0.3s ease;
+}
+
+/* Waiting on a retry: the bar keeps its place, striped and amber. */
+.search-progress[data-waiting="true"]::-webkit-progress-value {
+  background: repeating-linear-gradient(
+    -45deg, var(--warning) 0 8px, color-mix(in srgb, var(--warning) 60%, transparent) 8px 16px
+  );
+  background-size: 22.6px 100%;
+  animation: progress-stripes 1s linear infinite;
+}
+
+.search-progress[data-waiting="true"],
+.search-progress[data-waiting="true"]::-webkit-progress-bar {
+  background: repeating-linear-gradient(
+    -45deg, var(--surface-raised) 0 8px, color-mix(in srgb, var(--warning) 22%, var(--surface-raised)) 8px 16px
+  );
+  background-size: 22.6px 100%;
+  animation: progress-stripes 1s linear infinite;
+}
+
+.search-progress[data-waiting="true"]::-moz-progress-bar {
+  background: var(--warning);
+}
+
+@keyframes progress-stripes {
+  to { background-position: 22.6px 0; }
+}
+
+.progress-meta {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.progress-meta strong {
+  color: var(--text);
+  font-weight: 600;
 }
 
 /* ---------- Print files toolbar ---------- */
@@ -1276,5 +1328,7 @@ textarea:disabled {
   *::after {
     scroll-behavior: auto !important;
     transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
   }
 }

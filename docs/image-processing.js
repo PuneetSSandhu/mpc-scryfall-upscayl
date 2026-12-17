@@ -342,9 +342,20 @@ export async function prepareCardImage(
   }
   const target = outputSize(dpi);
   onProgress?.({ phase: "downloading" });
-  const response = await fetch(imageUrl, { mode: "cors", signal });
+  let response;
+  try {
+    response = await fetch(imageUrl, { mode: "cors", signal });
+  } catch (error) {
+    if (error.name === "AbortError") throw error;
+    throw new Error(
+      "Couldn't download the card scan from Scryfall. Its image server may be down " +
+        "or busy, or your connection may have dropped. Try again in a few minutes.",
+    );
+  }
   if (!response.ok) {
-    throw new Error(`Could not load original card image (${response.status}).`);
+    throw new Error(
+      `Scryfall's image server answered with an error (${response.status}). Try again in a few minutes.`,
+    );
   }
 
   const bitmap = await createImageBitmap(await response.blob());
