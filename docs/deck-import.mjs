@@ -1,7 +1,15 @@
 const QUANTITY_PREFIX = /^\s*(\d+)\s*x?\s+/i;
+// MTGO-style sideboard prefix, e.g. "SB: 2 Duress".
+const SIDEBOARD_PREFIX = /^SB:\s*/i;
+// Section headers from Arena, MTGO, Moxfield, Archidekt and TappedOut
+// exports: "Sideboard", "SIDEBOARD:", "// Commander", "Creatures (23)".
 const SECTION_HEADER =
-  /^(?:deck|mainboard|commander|sideboard|maybeboard|considering|companion|tokens?)\s*:?\s*$/i;
-const METADATA_HEADER = /^(?:deck|name|format|url)\s*:/i;
+  /^(?:\/\/\s*)?(deck|main\s*(?:board|deck)?|commanders?|sideboard|maybeboard|considering|companion|tokens?|creatures?|lands?|instants?|sorcer(?:y|ies)|artifacts?|enchantments?|planeswalkers?|battles?|spells?|other)\s*(?:\(\d+\))?\s*:?\s*$/i;
+// Cards in these sections are ideas, not part of the deck.
+const SKIPPED_SECTION = /^(?:maybeboard|considering)$/i;
+const METADATA_HEADER = /^(?:deck|name|format|url|about)\s*:/i;
+// Rows that look like Scryfall search syntax rather than a card name.
+const SEARCH_SYNTAX = /[=<>]|:\S/;
 
 export function makePrintingQuery(card) {
   const collectorNumber = card?.collector_number?.replace(/★+$/u, "");
@@ -22,6 +30,17 @@ function isIgnoredLine(line) {
   );
 }
 
+function nameOnlyCard(name, quantity) {
+  if (!name || SEARCH_SYNTAX.test(name)) return null;
+  return {
+    key: `name:${name.toLowerCase()}`,
+    query: name,
+    hasCollectorNumber: false,
+    hasSetCode: false,
+    quantity: Math.max(quantity, 1),
+  };
+}
+
 function parseCardLine(line) {
   const quantityMatch = line.match(QUANTITY_PREFIX);
   const quantity = quantityMatch ? Number(quantityMatch[1]) : 1;
@@ -29,6 +48,7 @@ function parseCardLine(line) {
     ? line.slice(quantityMatch[0].length).trim()
     : line;
   cardLine = cardLine
+    .replace(/(?:\s+\^[^^]*\^)+\s*$/, "")
     .replace(/(?:\s+\[[^\]]*\])+\s*$/, "")
     .replace(/(?:\s+\*(?:F|E)\*)+\s*$/i, "")
     .trim();
@@ -41,7 +61,8 @@ function parseCardLine(line) {
         /^(.*?)\s+\[([a-z\d]{2,8})\]\s+#?([a-z\d][a-z\d.*\/\-\u2605]*)$/i,
       );
   const match = parenthesizedMatch || bracketedMatch;
-  if (!match) return null;
+  // "1 Sol Ring": no set code, so look the card up by name.
+  if (!match) return quantityMatch ? nameOnlyCard(cardLine, quantity) : null;
 
   const name = match[1].trim();
   const setCode = match[2].toLowerCase();
@@ -60,6 +81,7 @@ function parseCardLine(line) {
         })
       : `${name} set:${setCode}`,
     hasCollectorNumber: collectorNumber !== null,
+    hasSetCode: true,
     quantity: Math.max(quantity, 1),
   };
 }
@@ -69,17 +91,30 @@ export function parseDeckText(text) {
   const skippedLines = [];
   let duplicateCopies = 0;
   let isDeckList = false;
+  let inSkippedSection = false;
+  let skippedSectionCopies = 0;
 
   for (const rawLine of text.split(/\r?\n/)) {
-    const line = rawLine.trim();
+    let line = rawLine.trim();
+    if (SIDEBOARD_PREFIX.test(line)) {
+      line = line.replace(SIDEBOARD_PREFIX, "");
+      inSkippedSection = false;
+      isDeckList = true;
+    }
+    const section = line.match(SECTION_HEADER);
+    if (section) inSkippedSection = SKIPPED_SECTION.test(section[1]);
     if (isIgnoredLine(line)) {
-      if (SECTION_HEADER.test(line) || METADATA_HEADER.test(line)) {
+      if (section || METADATA_HEADER.test(line)) {
         isDeckList = true;
       }
       continue;
     }
 
     const card = parseCardLine(line);
+    if (card && inSkippedSection) {
+      skippedSectionCopies += card.quantity;
+      continue;
+    }
     if (card) {
       isDeckList = true;
       if (cards.has(card.key)) {
@@ -102,6 +137,7 @@ export function parseDeckText(text) {
     cards: [...cards.values()],
     duplicateCopies,
     skippedLines,
+    skippedSectionCopies,
   };
 }
 
@@ -133,5 +169,9 @@ export function sanitizeSearchText(text) {
     normalizedText: queries.join("\n"),
     duplicateQueries,
     setOnlyCount: queries.filter((query) => setOnlyPattern.test(query)).length,
+    nameOnlyCount:
+      parsed.type === "deck-list"
+        ? parsed.cards.filter(({ hasSetCode }) => !hasSetCode).length
+        : 0,
   };
 }
