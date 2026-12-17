@@ -10,7 +10,8 @@ import { bleedPadding, DEFAULT_OUTPUT_DPI, outputSize } from "./print-geometry.m
 import { AI_UPSCALERS, aiUpscale, DEFAULT_UPSCALER } from "./ai-upscaler.mjs?v=1";
 import { resampleArea } from "./resample.mjs?v=1";
 import { setPngDpi } from "./png-dpi.mjs?v=1";
-import { copyrightRegion } from "./copyright-region.mjs?v=1";
+import { copyrightRegion } from "./copyright-region.mjs?v=2";
+import { fillTexturedLine, texturedLineMargin } from "./textured-line-fill.mjs?v=1";
 import { fillSolidRegion } from "./solid-region-fill.mjs?v=1";
 import {
   isSecretLairCard,
@@ -164,23 +165,41 @@ function copyrightBox(card, cardBox) {
   };
 }
 
-// Runs fillSolidRegion() on just the pixels it examines (the region and the
-// margin around it). Returns whether it filled; with `write: false` it only
-// checks, leaving the canvas unchanged.
-function fillCanvasRegion(context, region, { write = true } = {}) {
+// Small print is at most this tall on a 1040-pixel-high card scan; an
+// artist credit is taller.
+const MAX_SMALL_PRINT_HEIGHT = 15 / 1040;
+// A text band thinner than this is only the edge of larger lettering.
+const MIN_SMALL_PRINT_HEIGHT = 7 / 1040;
+
+// Fills the copyright line in `region` of a card occupying `cardBox`: first
+// as marks on a plain border (fillSolidRegion), otherwise as a line of small
+// print on a textured frame bar (fillTexturedLine). Only the pixels examined
+// are read. Returns whether it filled; with `write: false` it only checks,
+// leaving the canvas unchanged.
+function fillCanvasRegion(context, region, cardBox, { write = true, cleanUpAfterSolid = false } = {}) {
   if (!region) return false;
-  const margin = Math.max(2, Math.round(Math.min(region.width, region.height) * 0.15));
+  const solidMargin = Math.max(2, Math.round(Math.min(region.width, region.height) * 0.15));
+  const margin = Math.max(solidMargin, texturedLineMargin(region));
   const left = Math.max(0, Math.floor(region.x) - margin);
   const top = Math.max(0, Math.floor(region.y) - margin);
   const right = Math.min(context.canvas.width, Math.ceil(region.x + region.width) + margin);
   const bottom = Math.min(context.canvas.height, Math.ceil(region.y + region.height) + margin);
   if (right <= left || bottom <= top) return false;
   const patch = context.getImageData(left, top, right - left, bottom - top);
-  const { filled } = fillSolidRegion(
-    patch,
-    { ...region, x: region.x - left, y: region.y - top },
-    { margin },
-  );
+  const local = { ...region, x: region.x - left, y: region.y - top };
+  const textured = () => fillTexturedLine(patch, local, {
+    margin,
+    maxLineHeight: cardBox.height * MAX_SMALL_PRINT_HEIGHT,
+    minLineHeight: cardBox.height * MIN_SMALL_PRINT_HEIGHT,
+  }).filled;
+  let filled = fillSolidRegion(patch, local, { margin: solidMargin }).filled;
+  if (filled) {
+    // On older frames a plain fill can leave letters where the border
+    // shades off; a textured pass then takes the rest of the line.
+    if (cleanUpAfterSolid) textured();
+  } else {
+    filled = textured();
+  }
   if (filled && write) context.putImageData(patch, left, top);
   return filled;
 }
@@ -301,7 +320,9 @@ async function finishPrintImage(canvas, card, maskInfo, options, baseBlob = null
     if (stampShape) paintSecurityStamp(context, stampShape, stampColor);
   }
   // Checked again at print resolution, so the upscaled border decides.
-  const copyrightRemoved = plan.copyright && fillCanvasRegion(context, copyrightBox(card, cardBox));
+  const copyrightRemoved = plan.copyright && fillCanvasRegion(context, copyrightBox(card, cardBox), cardBox, {
+    cleanUpAfterSolid: card.frame !== "2015",
+  });
   if (!plan.curve && !stampShape && !copyrightRemoved) return unchangedResult(base, maskInfo);
 
   return {
@@ -381,15 +402,18 @@ export async function prepareCardImage(
     padded = isMirrored
       ? mirrorPad(flattened, pad)
       : standardPad(flattened, pad, paddingColor);
+    const scanBox = { x: 0, y: 0, width: bitmap.width, height: bitmap.height };
     // Everything stage 2 needs, as plain data so it can be cached and posted.
     maskInfo = {
       mirrored: isMirrored,
       curveDetected: isMirrored && Boolean(detectBottomCurve(flattened)),
-      // Whether the copyright line sits on a plain background, checked once
-      // on the scan so the per-card option is only offered where it works.
+      // Whether the copyright line can be filled (on a plain border or a
+      // textured frame bar), checked once on the scan so the per-card option
+      // is only offered where it works.
       copyrightFillable: fillCanvasRegion(
         sourceContext,
-        copyrightBox(card, { x: 0, y: 0, width: bitmap.width, height: bitmap.height }),
+        copyrightBox(card, scanBox),
+        scanBox,
         { write: false },
       ),
       card: {

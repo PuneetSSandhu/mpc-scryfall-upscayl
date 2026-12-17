@@ -10,7 +10,7 @@ import { cardAreaInTemplate } from "./print-geometry.mjs?v=3";
 const SCAN_SIZE = { width: 745, height: 1040 };
 const FRAME_REGIONS = {
   2015: { left: 432, top: 968, right: 705, bottom: 1013 },
-  future: { left: 100, top: 958, right: 580, bottom: 994 },
+  future: { left: 100, top: 958, right: 690, bottom: 994 },
   2003: { left: 50, top: 978, right: 490, bottom: 1006 },
   1997: { left: 40, top: 958, right: 705, bottom: 986 },
   1993: { left: 40, top: 940, right: 705, bottom: 990 },
@@ -26,10 +26,19 @@ function isRotated(card) {
   return card?.layout === "split" && !card.keywords?.includes("Aftermath");
 }
 
+// 1993-frame cards before Fourth Edition (Alpha through Fallen Empires and
+// their reprints of the time) print no notice line of their own: any © sits
+// inside the artist credit, which is never filled.
+const FIRST_1993_NOTICE_LINE = "1995-04-01";
+
+function hasNoticeLine(card) {
+  return !(card.frame === "1993" && card.released_at && card.released_at < FIRST_1993_NOTICE_LINE);
+}
+
 // Approximate copyright-notice box as fractions (0–1) of the card scan, or
 // null when the frame is unknown or the card is printed sideways.
 export function copyrightRegion(card) {
-  if (isRotated(card)) return null;
+  if (isRotated(card) || !hasNoticeLine(card ?? {})) return null;
   const region = FRAME_REGIONS[card?.frame];
   if (!region) return null;
   return {

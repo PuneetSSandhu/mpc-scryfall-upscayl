@@ -4,7 +4,7 @@ import {
   applyCardMasks,
   prepareCardImage,
   RESIZE_ONLY,
-} from "./image-processing.js?v=67";
+} from "./image-processing.js?v=68";
 import { AI_UPSCALERS, DEFAULT_UPSCALER } from "./ai-upscaler.mjs?v=1";
 import { planWorkerCount } from "./parallelism.mjs?v=1";
 import { WorkerPool } from "./worker-pool.mjs?v=1";
@@ -1521,7 +1521,7 @@ function makePreparedError(label, error) {
 // worker running it.
 const imagePool = new WorkerPool({
   createWorker: () =>
-    new Worker(new URL("./image-worker.js?v=67", import.meta.url), { type: "module" }),
+    new Worker(new URL("./image-worker.js?v=68", import.meta.url), { type: "module" }),
   stallTimeoutMs: WORKER_IDLE_TIMEOUT_MS,
   stallMessage: "Image processing stopped responding. Try again, or choose Standard resize.",
 });

@@ -44,3 +44,10 @@ test("maps the box into the bleed template", () => {
   assert.ok(Math.abs(area.height * 1122 - 1039.37) < 0.01);
   assert.equal(copyrightRegionInTemplate({ frame: "2015", layout: "planar" }), null);
 });
+
+test("skips 1993-frame printings from before the notice line existed", () => {
+  assert.equal(copyrightRegion({ frame: "1993", layout: "normal", released_at: "1993-08-05" }), null);
+  assert.equal(copyrightRegion({ frame: "1993", layout: "normal", released_at: "1994-11-01" }), null);
+  assert.ok(copyrightRegion({ frame: "1993", layout: "normal", released_at: "1995-04-01" }));
+  assert.ok(copyrightRegion({ frame: "1997", layout: "normal", released_at: "1993-08-05" }));
+});
