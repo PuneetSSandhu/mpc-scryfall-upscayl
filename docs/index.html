@@ -26,7 +26,7 @@
     <meta name="twitter:card" content="summary">
     <meta name="twitter:title" content="Free MTG Proxy Maker for MPC">
     <meta name="twitter:description" content="Turn your decklist into print-ready MTG proxy cards with exact printings, smart bleed, and high-resolution PNG exports.">
-    <meta name="theme-color" content="#0b1017">
+    <meta name="theme-color" content="#fff8ef">
     <meta
       http-equiv="Content-Security-Policy"
       content="default-src 'self'; connect-src 'self' https://api.scryfall.com https://cards.scryfall.io https://www.googletagmanager.com https://google-analytics.com https://*.google-analytics.com; img-src 'self' https://cards.scryfall.io https://www.googletagmanager.com https://google-analytics.com https://*.google-analytics.com blob:; style-src 'self'; script-src 'self' https://www.googletagmanager.com 'sha256-qHFBFEcP2sxmhO/IIPRCWAYtYyDe+sflp7oUZ96sbxg='; worker-src 'self'; base-uri 'self'; object-src 'none'"
@@ -58,7 +58,8 @@
       }
     </script>
     <link rel="icon" href="./favicon.svg?v=2" type="image/svg+xml">
-    <link rel="stylesheet" href="./styles.css?v=26">
+    <script src="./theme.js?v=3"></script>
+    <link rel="stylesheet" href="./styles.css?v=29">
     <script type="module" src="./app.js?v=97"></script>
   </head>
   <body>
@@ -76,6 +77,13 @@
             target="_blank"
             rel="noopener noreferrer"
           >Scryfall ↗</a>
+          <button
+            class="theme-toggle"
+            id="theme-toggle"
+            type="button"
+            aria-pressed="false"
+            aria-label="Switch to dark mode"
+          >☾</button>
         </nav>
       </header>
 

@@ -1,38 +1,114 @@
+/* ---------- Fonts ---------- */
+
+@font-face {
+  font-family: "Fredoka";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("assets/fonts/fredoka-500.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Fredoka";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("assets/fonts/fredoka-600.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Fredoka";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("assets/fonts/fredoka-700.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Nunito";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("assets/fonts/nunito-400.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Nunito";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("assets/fonts/nunito-500.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Nunito";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("assets/fonts/nunito-600.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Nunito";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("assets/fonts/nunito-700.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Nunito";
+  font-style: normal;
+  font-weight: 800;
+  font-display: swap;
+  src: url("assets/fonts/nunito-800.woff2") format("woff2");
+}
+
 /* ---------- Design tokens ---------- */
 
 :root {
-  color-scheme: dark;
-  --font-sans: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --font-serif: Georgia, "Times New Roman", serif;
+  color-scheme: light;
+  --font-sans: Nunito, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-serif: Fredoka, Nunito, ui-rounded, system-ui, sans-serif;
 
-  --bg: #0b1017;
-  --surface: #111923;
-  --surface-raised: #18222f;
-  --surface-hover: #1e2a39;
-  --surface-sunken: #0c131b;
-  --border: #223041;
-  --border-strong: #33445a;
+  --bg: #fff8ef;
+  --surface: #ffffff;
+  --surface-raised: #fff1e4;
+  --surface-hover: #ffe6d3;
+  --surface-sunken: #fdf0e3;
+  --border: #f3dcc7;
+  --border-strong: #e6bfa0;
 
-  --text: #eef2f6;
-  --text-muted: #94a3b4;
-  --text-faint: #6b7a8c;
+  --text: #2b1d3a;
+  --text-muted: #6b5a7d;
+  --text-faint: #9a8aa8;
 
-  --accent: #f0bd67;
-  --accent-strong: #ffd58d;
-  --accent-ink: #1d1508;
-  --accent-soft: rgb(240 189 103 / 12%);
-  --success: #8fdcc4;
-  --danger: #ef8f97;
-  --warning: #f5a06b;
-  --danger-surface: #2f1b21;
-  --danger-border: #7a3e46;
+  --accent: #ff5c7a;
+  --accent-strong: #ff3d63;
+  --accent-ink: #ffffff;
+  --accent-soft: rgb(255 92 122 / 12%);
+  --success: #13a37f;
+  --danger: #d92d4a;
+  --warning: #e07b00;
+  --danger-surface: #fff0f2;
+  --danger-border: #f5a3b1;
+  --danger-hover: #ffe0e5;
+  --danger-text: #b3132f;
+  --danger-text-muted: #b3485c;
+  --eyebrow: #e8405f;
+  --border-hover: #d9a682;
+  --accent-border: #ff8fa3;
+  --knob: #ffffff;
+  --shadow-float: 0 10px 30px rgb(255 92 122 / 30%);
+  --glow-a: rgb(255 92 122 / 14%);
+  --glow-b: rgb(255 200 60 / 18%);
 
   --radius-sm: 7px;
   --radius: 9px;
   --radius-lg: 14px;
   --control-h: 40px;
   --control-h-sm: 32px;
-  --shadow: 0 18px 50px rgb(0 0 0 / 28%);
+  --shadow: 0 14px 40px rgb(255 120 80 / 14%);
 
   font-family: var(--font-sans);
   background: var(--bg);
@@ -55,7 +131,8 @@ body {
   min-width: 320px;
   margin: 0;
   background:
-    radial-gradient(70rem 32rem at 12% -12%, rgb(240 189 103 / 7%), transparent 70%),
+    radial-gradient(60rem 30rem at 8% -10%, var(--glow-a), transparent 70%),
+    radial-gradient(50rem 28rem at 100% 0%, var(--glow-b), transparent 70%),
     var(--bg);
 }
 
@@ -87,7 +164,7 @@ code {
   border: 1px solid var(--border);
   border-radius: 5px;
   background: var(--surface-sunken);
-  color: #f0d59f;
+  color: var(--eyebrow);
   font-size: 0.92em;
 }
 
@@ -139,6 +216,67 @@ code {
   font-size: 0.95rem;
   font-weight: 700;
   letter-spacing: -0.01em;
+}
+
+/* Dark theme: neutral graphite with an electric-violet accent. */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --bg: #111113;
+  --surface: #19191c;
+  --surface-raised: #222226;
+  --surface-hover: #2b2b30;
+  --surface-sunken: #141416;
+  --border: #2e2e34;
+  --border-strong: #44444c;
+  --border-hover: #5e5e68;
+
+  --text: #f4f4f6;
+  --text-muted: #a9a9b3;
+  --text-faint: #7a7a85;
+
+  --accent: #8b7bff;
+  --accent-strong: #a597ff;
+  --accent-ink: #ffffff;
+  --accent-soft: rgb(139 123 255 / 15%);
+  --accent-border: #a597ff;
+  --eyebrow: #b3a8ff;
+  --success: #5ed3a4;
+  --danger: #ff8080;
+  --warning: #ffc861;
+  --danger-surface: #301a1c;
+  --danger-border: #713538;
+  --danger-hover: #412225;
+  --danger-text: #ffdcdc;
+  --danger-text-muted: #e5b0b2;
+  --knob: #f4f4f6;
+  --shadow: 0 18px 50px rgb(0 0 0 / 40%);
+  --shadow-float: 0 10px 30px rgb(0 0 0 / 50%);
+  --glow-a: rgb(139 123 255 / 12%);
+  --glow-b: rgb(90 200 255 / 6%);
+}
+
+.theme-toggle {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  margin-left: 6px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 1.05rem;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, transform 140ms ease;
+}
+
+.theme-toggle:hover {
+  border-color: var(--accent);
+  background: var(--surface-raised);
+  transform: rotate(-12deg);
 }
 
 .header-nav {
@@ -330,7 +468,7 @@ h3 {
 }
 
 .button-secondary:hover:not(:disabled) {
-  border-color: #46596f;
+  border-color: var(--border-hover);
   background: var(--surface-hover);
 }
 
@@ -347,11 +485,11 @@ h3 {
 .button-danger {
   border-color: var(--danger-border);
   background: var(--danger-surface);
-  color: #ffe4e6;
+  color: var(--danger-text);
 }
 
 .button-danger:hover:not(:disabled) {
-  background: #3d212a;
+  background: var(--danger-hover);
 }
 
 #cancel-button {
@@ -359,7 +497,7 @@ h3 {
   right: 24px;
   bottom: 24px;
   z-index: 10;
-  box-shadow: 0 10px 30px rgb(0 0 0 / 40%);
+  box-shadow: var(--shadow-float);
 }
 
 .badge {
@@ -493,7 +631,7 @@ textarea:disabled {
   width: 14px;
   height: 14px;
   border-radius: 50%;
-  background: #c9d3de;
+  background: var(--knob);
   content: "";
   transition: transform 140ms ease, background-color 140ms ease;
 }
@@ -770,7 +908,7 @@ textarea:disabled {
   border: 1px solid var(--danger-border);
   border-radius: var(--radius);
   background: var(--danger-surface);
-  color: #ffdfe2;
+  color: var(--danger-text);
 }
 
 .error-result strong {
@@ -781,7 +919,7 @@ textarea:disabled {
 
 .error-result p {
   margin-bottom: 0;
-  color: #eab9be;
+  color: var(--danger-text-muted);
   font-size: 0.8rem;
   line-height: 1.5;
 }
@@ -930,7 +1068,7 @@ textarea:disabled {
   display: block;
   overflow: hidden;
   border-radius: 8px;
-  background: #070a0e;
+  background: #2b1d3a;
 }
 
 .card-image {
@@ -953,7 +1091,7 @@ textarea:disabled {
 /* A face waiting for, or being prepared in, a batch: its scan dimmed inside
    the MPC template's proportions, with the face's progress over it. */
 .prepare-placeholder:not([data-phase="queued"]) {
-  border-color: rgb(240 189 103 / 40%);
+  border-color: rgb(255 92 122 / 45%);
 }
 
 .prepare-placeholder-frame {
@@ -963,7 +1101,7 @@ textarea:disabled {
   overflow: hidden;
   aspect-ratio: 822 / 1122;
   border-radius: 8px;
-  background: #070a0e;
+  background: #2b1d3a;
 }
 
 .prepare-placeholder-frame img {
@@ -988,8 +1126,8 @@ textarea:disabled {
   display: grid;
   gap: 6px;
   padding: 28px 10px 10px;
-  background: linear-gradient(transparent, rgb(7 10 14 / 92%) 40%);
-  color: var(--text);
+  background: linear-gradient(transparent, rgb(43 29 58 / 92%) 40%);
+  color: #fff8ef;
   font-size: 0.75rem;
   line-height: 1.3;
 }
@@ -1077,7 +1215,7 @@ textarea:disabled {
 }
 
 .card-option-toggle:hover .curve-toggle-track {
-  border-color: #56697f;
+  border-color: var(--accent-border);
 }
 
 .card-option-toggle:disabled {
