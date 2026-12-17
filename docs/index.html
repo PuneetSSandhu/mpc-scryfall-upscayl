@@ -58,8 +58,8 @@
       }
     </script>
     <link rel="icon" href="./favicon.svg?v=2" type="image/svg+xml">
-    <link rel="stylesheet" href="./styles.css?v=24">
-    <script type="module" src="./app.js?v=94"></script>
+    <link rel="stylesheet" href="./styles.css?v=25">
+    <script type="module" src="./app.js?v=95"></script>
   </head>
   <body>
     <div class="page-shell">
@@ -174,7 +174,7 @@
             <div class="field">
               <label class="switch" for="remove-copyright">
                 <span>Remove copyright line</span>
-                <input id="remove-copyright" type="checkbox" role="switch" aria-describedby="remove-copyright-hint">
+                <input id="remove-copyright" type="checkbox" role="switch" aria-describedby="remove-copyright-hint" checked>
               </label>
               <p id="remove-copyright-hint" class="field-hint">
                 Only where it is printed on a plain border; textured frames are left as printed.
@@ -220,7 +220,17 @@
         <section id="prepared-section" class="results-section" aria-labelledby="prepared-heading" hidden>
           <div class="section-header">
             <h2 id="prepared-heading">Print files</h2>
-            <p id="prepared-status" class="status" role="status" aria-live="polite"></p>
+            <div class="status-group">
+              <p id="prepared-status" class="status" role="status" aria-live="polite"></p>
+              <progress
+                id="prepare-progress"
+                class="search-progress"
+                max="100"
+                value="0"
+                aria-label="Print file progress"
+                hidden
+              ></progress>
+            </div>
           </div>
 
           <div class="toolbar">
@@ -297,8 +307,9 @@
               <p>
                 Pick an upscaler and resolution in <b>Print settings</b>, then
                 select <b>Prepare print files</b>. Corners are repaired, bleed is
-                added, and the card is upscaled in your browser. The first AI run
-                downloads the model (about 36 MB).
+                added, and the cards are upscaled in your browser, several at a
+                time where your device allows. The first AI run downloads the
+                model (about 36 MB).
               </p>
             </li>
             <li>
@@ -312,7 +323,8 @@
             <li>
               <strong>Download the prepared files</strong>
               <p>
-                Select individual cards or use <b>Download all</b>. Keep the
+                Select cards or use <b>Download all</b> to get every PNG in one
+                ZIP file; a single image downloads on its own. Keep the
                 exported filenames so front and back faces stay identifiable.
               </p>
             </li>

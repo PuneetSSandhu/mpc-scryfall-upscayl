@@ -9,7 +9,8 @@ It is intended for proxy and custom-card workflows:
 1. Paste card names, Scryfall queries, or a deck export.
 2. Resolve each line to the correct printing.
 3. Add bleed around the scan and AI-upscale it in the browser.
-4. Download the prepared fronts (and backs, when present) for MPC upload.
+4. Download the prepared fronts (and backs, when present) for MPC upload, as
+   one ZIP file.
 
 No images are uploaded to an application server: searches go directly to the
 public Scryfall API, image processing and AI upscaling happen on your device,
@@ -139,7 +140,22 @@ Upscaling runs entirely in the browser with
   caches them for later visits.
 - Images are processed in overlapping tiles so GPU memory stays bounded and
   tile boundaries are not visible.
-- One long-lived worker prepares every card, so the model loads once per page.
+- **Batches:** several faces are prepared at once, each in its own worker
+  that keeps the model loaded between cards. How many depends on where the
+  model runs (see [`docs/parallelism.mjs`](./docs/parallelism.mjs)):
+  - **GPU:** two at a time. The GPU is the bottleneck, so the second worker
+    mainly keeps it busy while the other card is resampled and encoded.
+  - **CPU:** up to four at a time, one per spare core. GitHub Pages cannot
+    enable the cross-origin isolation that multi-threaded WebAssembly needs,
+    so separate workers are the only way to use more than one core, and CPU
+    batches finish several times faster than one card at a time.
+  - **Standard resize:** up to four at a time.
+
+  Fewer run at once on devices with little memory, at high DPI, and on phones
+  and tablets. The first card finds out whether the GPU works before more
+  workers start. Each face shows its own progress, results keep the card
+  list's order, and cancelling keeps the faces already finished; preparing
+  again continues with the rest.
 
 The runtime and models are served from [`docs/vendor/`](./docs/vendor/) and
 [`docs/models/`](./docs/models/); see the READMEs there for versions, licenses,
@@ -221,17 +237,22 @@ Build and deployment → GitHub Actions**. The workflow in
 [`.github/workflows/pages.yml`](./.github/workflows/pages.yml) publishes
 `docs/` on pushes to `main` or `master`.
 
-### Browser download behavior
+### Downloads
 
-Chromium browsers with the File System Access API prompt for a save folder on
-the first download and reuse it for the current page session. Reload the page
-to choose a different folder. Firefox and Safari do not allow a webpage to
-select one automatically:
+**Download all** and **Download selected** save one ZIP file
+(`mpc-print-files-YYYY-MM-DD.zip`) holding every chosen PNG, so the browser
+saves a single file instead of asking to allow many downloads. A double-faced
+card's own **Download** button saves both faces as one ZIP, and a single image
+downloads as its PNG.
 
-- **Firefox:** enable **Always ask you where to save files** in
-  **Settings → General → Downloads**.
-- **Safari:** set **File download location** to **Ask for each download** in
-  **Settings → General**.
+The archive is built in the browser by
+[`docs/zip-writer.mjs`](./docs/zip-writer.mjs). It stores the PNGs unchanged,
+since they are already compressed, so filenames and DPI metadata are kept, and
+it references the prepared images rather than copying them, so even a large
+deck needs little extra memory. Archives past 4 GB, which a full deck at
+1200 DPI can reach, are written as ZIP64. The ZIP goes to the browser's
+downloads folder, or wherever the browser asks when it is set to ask for each
+download.
 
 ## Tests
 

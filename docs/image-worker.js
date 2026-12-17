@@ -1,8 +1,9 @@
-import { applyCardMasks, prepareCardImage } from "./image-processing.js?v=65";
+import { applyCardMasks, prepareCardImage } from "./image-processing.js?v=66";
 
-// One long-lived worker prepares every card, so the AI model and its GPU
-// shaders load once per page instead of once per image. Jobs arrive one at a
-// time; cancelling a job terminates the worker.
+// The page runs a pool of these workers (worker-pool.mjs) to prepare several
+// cards at once. Each worker keeps its AI model and GPU shaders loaded
+// between cards, and is given one job at a time; cancelling a job terminates
+// the worker running it.
 //   { type: "prepare", imageUrl, card, options }: the full pipeline.
 //   { type: "mask", baseBlob, card, maskInfo, options }: only the curve,
 //     stamp and copyright options, on an image a "prepare" job already upscaled.

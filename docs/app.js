@@ -4,8 +4,11 @@ import {
   applyCardMasks,
   prepareCardImage,
   RESIZE_ONLY,
-} from "./image-processing.js?v=65";
+} from "./image-processing.js?v=66";
 import { AI_UPSCALERS, DEFAULT_UPSCALER } from "./ai-upscaler.mjs?v=1";
+import { planWorkerCount } from "./parallelism.mjs?v=1";
+import { WorkerPool } from "./worker-pool.mjs?v=1";
+import { createZip } from "./zip-writer.mjs?v=1";
 import {
   DEFAULT_OUTPUT_DPI,
   MPC_MINIMUM_DPI,
@@ -38,7 +41,8 @@ const STORAGE_KEY = "mpc-scryfall-library-searches-v1";
 const OUTPUT_SETTINGS_KEY = "mpc-scryfall-output-settings-v1";
 const WORKER_IDLE_TIMEOUT_MS = 300000;
 const RATE_LIMIT_DELAY_MS = 750;
-const DOWNLOAD_INTERVAL_MS = 600;
+// How long a ZIP's object URL stays valid after its download starts.
+const ZIP_URL_LIFETIME_MS = 60000;
 
 const queryInput = document.querySelector("#card-queries");
 const queryCount = document.querySelector("#query-count");
@@ -59,6 +63,7 @@ const status = document.querySelector("#status");
 const searchProgress = document.querySelector("#search-progress");
 const preparedSection = document.querySelector("#prepared-section");
 const preparedStatus = document.querySelector("#prepared-status");
+const prepareProgress = document.querySelector("#prepare-progress");
 const preparedResults = document.querySelector("#prepared-results");
 const selectionCount = document.querySelector("#selection-count");
 const selectAllButton = document.querySelector("#select-all-button");
@@ -68,7 +73,6 @@ const downloadSelectedButton = document.querySelector("#download-selected-button
 let activeController = null;
 let foundCards = [];
 let downloadsInProgress = false;
-let saveDirectory = null;
 let cachedSearchKey = null;
 let nextScryfallRequestAt = 0;
 const outputUrls = new Set();
@@ -815,13 +819,13 @@ function safeFileName(value) {
     .trim();
 }
 
-function makeOutputName(card, faceIndex, faceCount, { upscaler, dpi }) {
+function makeOutputName(card, faceIndex, faceCount, { upscaler, dpi }, extension = "png") {
   const cardName = (card.name || "card").replaceAll("//", "&");
   const facePart = faceCount > 1 ? `#${faceSideName(faceIndex).toLowerCase().replace(" ", "")}` : "";
   const method = upscaler === RESIZE_ONLY ? "resize" : "ai";
   return safeFileName(
     `${cardName}#${(card.set || "unknown").toUpperCase()}#${card.collector_number || "card"}` +
-      `${facePart}#${dpi}dpi-${method}.png`,
+      `${facePart}#${dpi}dpi-${method}.${extension}`,
   );
 }
 
@@ -1076,14 +1080,14 @@ function appendPreparedImage(
   download.setAttribute(
     "aria-label",
     faceCount > 1
-      ? `Download both faces of ${card.name || query} as PNG`
+      ? `Download both faces of ${card.name || query} as a ZIP file`
       : `Download ${imageName} as PNG`,
   );
   download.addEventListener("click", (event) => {
     event.preventDefault();
     requestDownloads(
       expandDoubleFaceDownloads([[download.href, download.download]]),
-      faceCount > 1 ? `both faces of ${card.name || query}` : fileName,
+      makeOutputName(card, faceIndex, 1, output, "zip"),
     );
   });
   footer.append(download);
@@ -1115,9 +1119,11 @@ function findPreparedFaces(cardId, faceIndex) {
   );
 }
 
+// A group is kept while it shows a face, a face still being prepared, or an
+// error saying why a face could not be prepared.
 function removeEmptyFaceGroups() {
   for (const group of preparedResults.querySelectorAll(".double-face-card")) {
-    if (!group.querySelector(".card-result")) group.remove();
+    if (!group.querySelector(".card-result, .prepare-placeholder, .error-result")) group.remove();
   }
 }
 
@@ -1296,6 +1302,7 @@ function makePreparedFaceGroup(card, faceCount, groupKey) {
   const group = document.createElement("div");
   group.className = "double-face-card";
   group.dataset.preparedGroupKey = groupKey;
+  group.dataset.preparedCardId = card.id;
   group.setAttribute("role", "group");
   group.setAttribute("aria-label", `Prepared faces of ${card.name || "card"}`);
 
@@ -1343,11 +1350,16 @@ function expandDoubleFaceDownloads(downloads) {
   return [...expanded.entries()];
 }
 
+function archiveDate(date = new Date()) {
+  const pad = (value) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
 function downloadSelectedImages() {
   const selected = [...selectedOutputs.entries()];
   if (selected.length === 0) return;
 
-  requestDownloads(expandDoubleFaceDownloads(selected), `selected ${selected.length} ${selected.length === 1 ? "item" : "items"}`);
+  requestDownloads(expandDoubleFaceDownloads(selected), `mpc-print-files-${archiveDate()}.zip`);
 }
 
 function downloadAllImages() {
@@ -1358,107 +1370,114 @@ function downloadAllImages() {
   );
   if (all.length === 0) return;
 
-  requestDownloads(all, `all ${all.length} prepared ${all.length === 1 ? "image" : "images"}`);
+  requestDownloads(all, `mpc-print-files-${archiveDate()}.zip`);
 }
 
-async function ensureSaveDirectory() {
-  if (saveDirectory) return true;
-  if (typeof window.showDirectoryPicker !== "function") return false;
+function formatBytes(bytes) {
+  if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(1)} GB`;
+  if (bytes >= 1e6) return `${Math.round(bytes / 1e6)} MB`;
+  return `${Math.max(1, Math.round(bytes / 1e3))} KB`;
+}
 
-  try {
-    saveDirectory = await window.showDirectoryPicker({ mode: "readwrite" });
-    return true;
-  } catch (error) {
-    if (error.name !== "AbortError") {
-      preparedStatus.textContent = `Could not use that folder: ${error.message}`;
-    }
-    return false;
+function startDownload(url, fileName) {
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = fileName;
+  link.hidden = true;
+  document.body.append(link);
+  link.click();
+  link.remove();
+}
+
+// A single image downloads as its PNG. Two or more are packed into one ZIP
+// file named `archiveName`, so the browser saves one file instead of asking
+// to allow many downloads.
+async function requestDownloads(downloads, archiveName) {
+  if (downloadsInProgress || downloads.length === 0) return;
+  if (downloads.length === 1) {
+    const [[url, fileName]] = downloads;
+    startDownload(url, fileName);
+    preparedStatus.textContent = `Downloading ${fileName}.`;
+    return;
   }
-}
 
-async function saveToDirectory(url, fileName) {
-  const blob = outputBlobs.get(url);
-  if (!blob) throw new Error("The prepared image is no longer available.");
-  const handle = await saveDirectory.getFileHandle(fileName, { create: true });
-  const writable = await handle.createWritable();
-  await writable.write(blob);
-  await writable.close();
-}
-
-async function requestDownloads(downloads, description) {
-  if (downloadsInProgress) return;
   downloadsInProgress = true;
-  downloadAllButton.disabled = true;
-  downloadSelectedButton.disabled = true;
-
+  updateSelectionControls();
+  const count = `${downloads.length} images`;
   try {
-    if (typeof window.showDirectoryPicker === "function") {
-      if (!await ensureSaveDirectory()) return;
-
-      for (const [index, [url, fileName]] of downloads.entries()) {
-        preparedStatus.textContent =
-          `Saving ${index + 1} of ${downloads.length} to ${saveDirectory.name}…`;
-        await saveToDirectory(url, fileName);
-      }
-      preparedStatus.textContent =
-        `Saved ${downloads.length} ${downloads.length === 1 ? "file" : "files"} ` +
-        `to ${saveDirectory.name} (${description}).`;
-      return;
-    }
-
-    const userAgent = navigator.userAgent.toLowerCase();
-    const isFirefox = userAgent.includes("firefox");
-    const isSafari =
-      userAgent.includes("safari") &&
-      !userAgent.includes("chrome") &&
-      !userAgent.includes("chromium");
-    for (const [index, [url, fileName]] of downloads.entries()) {
-      preparedStatus.textContent =
-        `Downloading ${index + 1} of ${downloads.length} (${description})…`;
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = fileName;
-      link.hidden = true;
-      document.body.append(link);
-      link.click();
-      link.remove();
-      if (index < downloads.length - 1) await delay(DOWNLOAD_INTERVAL_MS);
-    }
-    if (isFirefox) {
-      preparedStatus.textContent =
-        `Requested ${downloads.length} ${downloads.length === 1 ? "download" : "downloads"} ` +
-        `for ${description}. Firefox cannot choose a webpage folder automatically: open Settings → General → Downloads and enable “Always ask you where to save files” to choose a destination.`;
-    } else if (isSafari) {
-      preparedStatus.textContent =
-        `Requested ${downloads.length} ${downloads.length === 1 ? "download" : "downloads"} ` +
-        `for ${description}. Safari cannot choose a webpage folder automatically: open Safari Settings → General and set “File download location” to “Ask for each download” to choose a destination.`;
-    } else {
-      preparedStatus.textContent =
-        `Requested ${downloads.length} ${downloads.length === 1 ? "download" : "downloads"} ` +
-        `for ${description}. Allow multiple downloads if your browser prompts.`;
-    }
+    const entries = downloads.map(([url, name]) => {
+      const blob = outputBlobs.get(url);
+      if (!blob) throw new Error(`${name} is no longer available. Prepare it again.`);
+      return { name, data: blob };
+    });
+    let shownPercent = -1;
+    const zip = await createZip(entries, {
+      onProgress: ({ processedBytes, totalBytes }) => {
+        const percent = Math.floor((processedBytes / Math.max(1, totalBytes)) * 100);
+        if (percent === shownPercent) return;
+        shownPercent = percent;
+        preparedStatus.textContent = `Packing ${count} into ${archiveName}… ${percent}%`;
+      },
+    });
+    const url = URL.createObjectURL(zip);
+    startDownload(url, archiveName);
+    // The archive only references the prepared images, so keeping its URL
+    // until the browser has read it costs little memory.
+    window.setTimeout(() => URL.revokeObjectURL(url), ZIP_URL_LIFETIME_MS);
+    preparedStatus.textContent =
+      `Downloading ${archiveName} (${count}, ${formatBytes(zip.size)}).`;
   } catch (error) {
-    preparedStatus.textContent = `Saving failed: ${error.message}`;
+    preparedStatus.textContent = `Could not create the ZIP file: ${error.message}`;
   } finally {
     downloadsInProgress = false;
     updateSelectionControls();
   }
 }
 
-function appendPreparedError(label, error, container = preparedResults) {
+function makePreparedError(label, error) {
   const item = document.createElement("article");
   item.className = "error-result";
   appendText(item, "strong", "", `Could not prepare: ${label}`);
   appendText(item, "p", "", error.message || String(error));
-  appendPreparedItem(container, item);
+  return item;
 }
 
-let imageWorker = null;
-let nextImageJobId = 1;
+// Card images are prepared by a pool of module workers (worker-pool.mjs),
+// several at once; each worker keeps its AI model loaded between cards, and
+// one stays warm when the queue is empty. Cancelling a job terminates the
+// worker running it.
+const imagePool = new WorkerPool({
+  createWorker: () =>
+    new Worker(new URL("./image-worker.js?v=66", import.meta.url), { type: "module" }),
+  stallTimeoutMs: WORKER_IDLE_TIMEOUT_MS,
+  stallMessage: "Image processing stopped responding. Try again, or choose Standard resize.",
+});
+// Where the AI model runs ("webgpu" or "wasm"), learnt from the first AI job.
+// It decides how many faces are prepared at once.
+let aiBackend = null;
+// Without workers, images are prepared on the page itself, one at a time.
+let mainThreadJobs = Promise.resolve();
 
-function stopImageWorker() {
-  imageWorker?.terminate();
-  imageWorker = null;
+function isMobileDevice() {
+  if (typeof navigator.userAgentData?.mobile === "boolean") {
+    return navigator.userAgentData.mobile;
+  }
+  return /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ||
+    // iPadOS reports itself as a Mac.
+    (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent));
+}
+
+function preparedWorkerCount(output, jobs) {
+  return planWorkerCount({
+    ai: output.upscaler !== RESIZE_ONLY,
+    backend: aiBackend,
+    dpi: output.dpi,
+    jobs,
+    hardwareConcurrency: navigator.hardwareConcurrency,
+    deviceMemory: navigator.deviceMemory,
+    mobile: isMobileDevice(),
+    threadedWasm: globalThis.crossOriginIsolated === true,
+  });
 }
 
 function describePrepareProgress(prefix, progress, output) {
@@ -1487,9 +1506,19 @@ function describePrepareProgress(prefix, progress, output) {
 const canUseImageWorker = () =>
   typeof Worker === "function" && typeof OffscreenCanvas === "function";
 
-// Card images are prepared in one long-lived module worker so the AI model is
-// loaded once. Cancelling terminates the worker; the next job starts a new one.
-function processImageInBrowser(imageUrl, card, signal, options, onProgress) {
+function runOnMainThread(signal, onStart, task) {
+  const job = mainThreadJobs.then(() => {
+    if (signal?.aborted) throw new DOMException("Image processing cancelled.", "AbortError");
+    onStart?.();
+    return task();
+  });
+  mainThreadJobs = job.catch(() => {});
+  return job;
+}
+
+// `callbacks` is { onStart, onProgress }: onStart runs when a worker takes
+// the job, which may be after other faces in the batch.
+function processImageInBrowser(imageUrl, card, signal, options, callbacks = {}) {
   if (!canUseImageWorker()) {
     if (options.upscaler !== RESIZE_ONLY) {
       return Promise.reject(new Error(
@@ -1497,18 +1526,20 @@ function processImageInBrowser(imageUrl, card, signal, options, onProgress) {
           "(current Chrome, Edge, Firefox or Safari). Choose Standard resize instead.",
       ));
     }
-    return prepareCardImage(imageUrl, card, { ...options, signal, onProgress });
+    return runOnMainThread(signal, callbacks.onStart, () =>
+      prepareCardImage(imageUrl, card, { ...options, signal, onProgress: callbacks.onProgress }));
   }
-  return runImageJob({ type: "prepare", imageUrl, card, options }, signal, onProgress);
+  return imagePool.run({ type: "prepare", imageUrl, card, options }, { signal, ...callbacks });
 }
 
-function applyMasksInBrowser(base, card, signal, options) {
+function applyMasksInBrowser(base, card, signal, options, callbacks = {}) {
   if (!canUseImageWorker()) {
-    return applyCardMasks(base.blob, card, base.maskInfo, options);
+    return runOnMainThread(signal, callbacks.onStart, () =>
+      applyCardMasks(base.blob, card, base.maskInfo, options));
   }
-  return runImageJob(
+  return imagePool.run(
     { type: "mask", baseBlob: base.blob, card, maskInfo: base.maskInfo, options },
-    signal,
+    { signal, ...callbacks },
   );
 }
 
@@ -1517,17 +1548,36 @@ const baseImageKey = (card, faceIndex, { upscaler, dpi }) =>
 
 // Prepares one face. When this face was already upscaled with the same
 // upscaler and DPI, only the curve and stamp options are redrawn.
-async function prepareFaceImage({ card, face, faceIndex, signal, options, output, onProgress }) {
+async function prepareFaceImage({
+  card,
+  face,
+  faceIndex,
+  signal,
+  options,
+  output,
+  onStart,
+  onProgress,
+}) {
   const key = baseImageKey(card, faceIndex, output);
   const base = baseImages.get(key);
   if (base) {
-    onProgress?.({ phase: "masking" });
-    const result = await applyMasksInBrowser(base, card, signal, options);
+    const result = await applyMasksInBrowser(base, card, signal, options, {
+      onStart: () => {
+        onStart?.();
+        onProgress?.({ phase: "masking" });
+      },
+    });
     return { ...result, backend: base.backend, baseKey: key };
   }
   const imageUrl = face.image_uris?.png || face.image_uris?.large;
   if (!imageUrl) throw new Error("Scryfall did not provide an original image.");
-  const result = await processImageInBrowser(imageUrl, card, signal, options, onProgress);
+  const result = await processImageInBrowser(imageUrl, card, signal, options, {
+    onStart,
+    onProgress: (progress) => {
+      if (progress.backend) aiBackend = progress.backend;
+      onProgress?.(progress);
+    },
+  });
   baseImages.set(key, {
     blob: result.baseBlob,
     maskInfo: result.maskInfo,
@@ -1554,72 +1604,270 @@ function pruneBaseImages() {
   }
 }
 
-function runImageJob(job, signal, onProgress) {
-  imageWorker ??= new Worker(new URL("./image-worker.js?v=65", import.meta.url), {
-    type: "module",
-  });
-  const worker = imageWorker;
-  const id = nextImageJobId;
-  nextImageJobId += 1;
+// Share of one face's work done at each progress phase, for progress bars.
+function progressFraction(progress) {
+  switch (progress.phase) {
+    case "downloading":
+      return 0.05;
+    case "loading-model":
+      return 0.08;
+    case "upscaling":
+      return 0.1 + 0.8 * (progress.completed / Math.max(1, progress.total));
+    case "finishing":
+      return 0.92;
+    case "masking":
+      return 0.5;
+    default:
+      return 0;
+  }
+}
 
-  return new Promise((resolve, reject) => {
-    let settled = false;
-    let timeoutId;
-    const finish = (callback, value) => {
-      if (settled) return;
-      settled = true;
-      window.clearTimeout(timeoutId);
-      signal.removeEventListener("abort", onAbort);
-      worker.removeEventListener("message", onMessage);
-      worker.removeEventListener("error", onError);
-      callback(value);
-    };
-    const resetTimeout = () => {
-      window.clearTimeout(timeoutId);
-      timeoutId = window.setTimeout(() => {
-        stopImageWorker();
-        finish(
-          reject,
-          new Error("Image processing stopped responding. Try again, or choose Standard resize."),
-        );
-      }, WORKER_IDLE_TIMEOUT_MS);
-    };
-    const onAbort = () => {
-      stopImageWorker();
-      finish(reject, new DOMException("Image processing cancelled.", "AbortError"));
-    };
-    const onMessage = (event) => {
-      const message = event.data;
-      if (message?.id !== id) return;
-      if (message.type === "progress") {
-        resetTimeout();
-        onProgress?.(message.progress);
-      } else if (message.ok) {
-        finish(resolve, message.result);
-      } else {
-        finish(reject, new Error(message.error));
-      }
-    };
-    const onError = (event) => {
-      event.preventDefault();
-      stopImageWorker();
-      finish(reject, new Error(event.message || "Image processing worker failed."));
-    };
-
-    worker.addEventListener("message", onMessage);
-    worker.addEventListener("error", onError);
-    signal.addEventListener("abort", onAbort, { once: true });
-    if (signal.aborted) {
-      onAbort();
-      return;
+function describePlaceholderProgress(progress) {
+  switch (progress.phase) {
+    case "queued":
+      return "Waiting…";
+    case "starting":
+      return "Starting…";
+    case "downloading":
+      return "Downloading scan…";
+    case "loading-model":
+      return "Loading AI model…";
+    case "upscaling": {
+      const percent = Math.round((progress.completed / Math.max(1, progress.total)) * 100);
+      const device = progress.backend === "webgpu" ? " · GPU" : progress.backend === "wasm" ? " · CPU" : "";
+      return `Upscaling ${percent}%${device}`;
     }
-    resetTimeout();
-    worker.postMessage({ id, ...job });
+    case "finishing":
+      return "Saving PNG…";
+    case "masking":
+      return "Applying options…";
+    default:
+      return "Working…";
+  }
+}
+
+// Stands in for a face while it waits or is prepared: the Scryfall scan,
+// dimmed, with the face's own progress.
+function makePreparePlaceholder({ card, query, face, faceIndex, faceCount }) {
+  const item = document.createElement("article");
+  item.className = "prepare-placeholder";
+  item.dataset.preparedCardId = card.id;
+  item.dataset.phase = "queued";
+  item.setAttribute("aria-busy", "true");
+
+  const header = document.createElement("header");
+  header.className = "card-result-header";
+  const faceTitle = faceCount > 1 ? ` — ${faceSideName(faceIndex)}` : "";
+  appendText(header, "h3", "", `${card.name || query}${faceTitle}`);
+  appendText(
+    header,
+    "p",
+    "",
+    `${card.set_name || card.set?.toUpperCase() || "Unknown set"} · ${card.collector_number || "—"}`,
+  );
+  item.append(header);
+
+  const panel = document.createElement("div");
+  panel.className = "face-panel";
+  const frame = document.createElement("div");
+  frame.className = "prepare-placeholder-frame";
+  const preview = face.image_uris?.normal || face.image_uris?.large || face.image_uris?.png;
+  if (preview) {
+    const image = document.createElement("img");
+    image.src = preview;
+    image.alt = "";
+    image.loading = "lazy";
+    image.decoding = "async";
+    image.addEventListener("error", () => image.remove(), { once: true });
+    frame.append(image);
+  }
+  const status = document.createElement("div");
+  status.className = "prepare-placeholder-status";
+  appendText(status, "span", "prepare-placeholder-label", describePlaceholderProgress({ phase: "queued" }));
+  const bar = document.createElement("progress");
+  bar.className = "search-progress";
+  bar.max = 1;
+  bar.value = 0;
+  bar.setAttribute("aria-label", `Progress for ${face.name || card.name || query}`);
+  status.append(bar);
+  frame.append(status);
+  panel.append(frame);
+  item.append(panel);
+  return item;
+}
+
+function updatePlaceholder(placeholder, progress) {
+  placeholder.dataset.phase = progress.phase;
+  placeholder.querySelector(".prepare-placeholder-label").textContent =
+    describePlaceholderProgress(progress);
+  placeholder.querySelector("progress").value = progressFraction(progress);
+}
+
+function formatDuration(milliseconds) {
+  const seconds = Math.max(1, Math.round(milliseconds / 1000));
+  if (seconds < 60) return `${seconds} s`;
+  const minutes = Math.floor(seconds / 60);
+  return seconds % 60 ? `${minutes} min ${seconds % 60} s` : `${minutes} min`;
+}
+
+// Faces being worked on right now. The pool's own count is exact: a finished
+// job stays in `batch.running` until its result has been placed, by which
+// time the pool may already have started the next job.
+function activeJobCount(batch) {
+  return canUseImageWorker() ? imagePool.running : batch.running.size;
+}
+
+function renderBatchProgress(batch) {
+  const { output, total, completed, failed, running } = batch;
+  const done = completed + failed;
+  const active = activeJobCount(batch);
+  let partial = 0;
+  let loadingModel = false;
+  for (const progress of running.values()) {
+    partial += progressFraction(progress);
+    loadingModel ||= progress.phase === "loading-model";
+  }
+  prepareProgress.hidden = false;
+  prepareProgress.max = total;
+  prepareProgress.value = Math.min(total, done + partial);
+
+  let activity = "";
+  // Only the page's first load downloads the model; workers added later
+  // load it from the browser's cache while the others keep upscaling.
+  if (loadingModel && !aiBackend) {
+    activity = " Loading the AI upscaler (the first use downloads about 36 MB)…";
+  } else if (active > 0) {
+    const device = output.upscaler === RESIZE_ONLY
+      ? ""
+      : aiBackend === "webgpu"
+        ? " on the GPU"
+        : aiBackend === "wasm"
+          ? " on the CPU (this browser has no WebGPU, so this is slower)"
+          : "";
+    activity = ` ${active} in progress${device}…`;
+  }
+  preparedStatus.textContent =
+    `Preparing ${total} ${total === 1 ? "image" : "images"}: ${done} done` +
+    `${failed > 0 ? ` (${failed} failed)` : ""}.${activity}`;
+}
+
+// Progress messages can arrive many times a second from several workers, so
+// the summary is redrawn at most once per frame.
+function scheduleBatchRender(batch) {
+  if (batch.renderPending) return;
+  batch.renderPending = true;
+  window.requestAnimationFrame(() => {
+    batch.renderPending = false;
+    if (!batch.finished) renderBatchProgress(batch);
   });
 }
 
-function yieldToBrowser() {
-  return new Promise((resolve) => window.setTimeout(resolve, 0));
+// The first top-level prepared item (card, double-faced group or placeholder)
+// for a card that comes after `cardId` in the card list, or null.
+function nextPreparedItem(listOrder, cardId) {
+  const position = listOrder.get(cardId);
+  return [...preparedResults.children].find((item) => {
+    const index = listOrder.get(item.dataset.preparedCardId);
+    return index !== undefined && index > position;
+  }) || null;
+}
+
+// Prepares one face of a batch and puts the result where its placeholder is.
+async function prepareBatchJob(job, batch, { stampOptions, copyrightRemoval }, signal) {
+  const {
+    card,
+    query,
+    face,
+    faceIndex,
+    faceCount,
+    preparedKey,
+    curveMode,
+    stampMode,
+    copyrightMode,
+    container,
+    placeholder,
+  } = job;
+  const { output } = batch;
+  const track = (progress) => {
+    batch.running.set(job, progress);
+    batch.peakRunning = Math.max(batch.peakRunning, activeJobCount(batch));
+    updatePlaceholder(placeholder, progress);
+    scheduleBatchRender(batch);
+  };
+
+  try {
+    const result = await prepareFaceImage({
+      card,
+      face,
+      faceIndex,
+      signal,
+      output,
+      options: {
+        stampOptions,
+        curveMode,
+        stampMode,
+        copyrightRemoval,
+        copyrightMode,
+        faceIndex,
+        ...output,
+      },
+      onStart: () => track({ phase: "starting" }),
+      onProgress: (progress) => {
+        // The first AI job reveals GPU or CPU; size the pool for it.
+        if (progress.backend && progress.backend !== batch.backend) {
+          batch.backend = progress.backend;
+          imagePool.size = preparedWorkerCount(output, batch.total - batch.completed - batch.failed);
+        }
+        track(progress);
+      },
+    });
+    if (signal.aborted) return;
+    if (result.backend === "wasm") batch.usedCpu = true;
+    // An earlier version of this face (other settings) is replaced in place.
+    const previous = findPreparedFaces(card.id, faceIndex).filter(
+      (article) => article.dataset.preparedImageKey !== preparedKey,
+    );
+    const wasSelected = previous.some((article) => article.dataset.selected === "true");
+    const article = appendPreparedImage(
+      card,
+      query,
+      face,
+      faceIndex,
+      faceCount,
+      result.blob,
+      container,
+      preparedKey,
+      {
+        stampOptions,
+        output: { ...output, backend: result.backend },
+        curveMode,
+        curveEnabled: result.curveEnabled,
+        stampMode,
+        stampRemoved: result.stampRemoved,
+        copyrightRemoval,
+        copyrightMode,
+        copyrightRemoved: result.copyrightRemoved,
+        copyrightAvailable: result.copyrightAvailable,
+        insertBefore: placeholder,
+        baseKey: result.baseKey,
+      },
+    );
+    placeholder.remove();
+    for (const stale of previous) removePreparedArticle(stale);
+    removeEmptyFaceGroups();
+    if (wasSelected) article.querySelector(".selection-button").applySelection(true);
+    batch.completed += 1;
+  } catch (error) {
+    if (error.name === "AbortError" || signal.aborted) return;
+    placeholder.replaceWith(makePreparedError(
+      `${card.name || query}${faceCount > 1 ? ` (${faceSideName(faceIndex).toLowerCase()})` : ""}`,
+      error,
+    ));
+    batch.failed += 1;
+  } finally {
+    batch.running.delete(job);
+    scheduleBatchRender(batch);
+  }
 }
 
 async function prepareAllImages() {
@@ -1631,6 +1879,9 @@ async function prepareAllImages() {
   };
   const copyrightRemoval = copyrightRemovalToggle.checked;
   const output = getOutputOptions();
+  // Faces that failed last time are tried again below, so their errors go.
+  for (const item of preparedResults.querySelectorAll(".error-result")) item.remove();
+  removeEmptyFaceGroups();
   const faceGroups = new Map();
   const jobKeys = new Set();
   let retained = 0;
@@ -1702,105 +1953,52 @@ async function prepareAllImages() {
   activeController = new AbortController();
   const { signal } = activeController;
   cancelButton.hidden = false;
+
+  // Every face gets a placeholder where its image will go, so the list keeps
+  // its order however the faces being prepared at once finish: in place of
+  // an earlier version of the face, or else in the card list's order.
+  const listOrder = new Map(foundCards.map(({ card }, index) => [card.id, index]));
+  for (const job of jobs) {
+    const previous = findPreparedFaces(job.card.id, job.faceIndex).filter(
+      (article) => article.dataset.preparedImageKey !== job.preparedKey,
+    );
+    job.placeholder = makePreparePlaceholder(job);
+    appendPreparedItem(
+      job.container,
+      job.placeholder,
+      null,
+      previous[0]?.closest(".double-face-card") ||
+        previous[0] ||
+        nextPreparedItem(listOrder, job.card.id),
+    );
+  }
+  // After the placeholders, so new double-faced groups' controls are disabled too.
   updateSelectionControls();
   updateQueryCount();
 
-  let completed = 0;
-  let failed = 0;
-  let usedCpu = false;
-  for (let index = 0; index < jobs.length; index += 1) {
-    if (signal.aborted) break;
-    const {
-      card,
-      query,
-      face,
-      faceIndex,
-      faceCount,
-      preparedKey,
-      curveMode,
-      stampMode,
-      copyrightMode,
-      container,
-    } = jobs[index];
-    const prefix = `Preparing ${index + 1} of ${jobs.length}: ${face.name || card.name}`;
-    preparedStatus.textContent = `${prefix}…`;
-    await yieldToBrowser();
+  const batch = {
+    output,
+    total: jobs.length,
+    completed: 0,
+    failed: 0,
+    usedCpu: false,
+    backend: null,
+    running: new Map(),
+    peakRunning: 0,
+    renderPending: false,
+    finished: false,
+  };
+  const startedAt = performance.now();
+  imagePool.size = preparedWorkerCount(output, jobs.length);
+  renderBatchProgress(batch);
 
-    try {
-      const {
-        blob,
-        curveEnabled,
-        stampRemoved,
-        copyrightRemoved,
-        copyrightAvailable,
-        backend,
-        baseKey,
-      } = await prepareFaceImage({
-        card,
-        face,
-        faceIndex,
-        signal,
-        output,
-        options: {
-          stampOptions,
-          curveMode,
-          stampMode,
-          copyrightRemoval,
-          copyrightMode,
-          faceIndex,
-          ...output,
-        },
-        onProgress: (progress) => {
-          preparedStatus.textContent = describePrepareProgress(prefix, progress, output);
-        },
-      });
-      if (signal.aborted) break;
-      if (backend === "wasm") usedCpu = true;
-      // An earlier version of this face (other settings) is replaced in place.
-      const previous = findPreparedFaces(card.id, faceIndex).filter(
-        (article) => article.dataset.preparedImageKey !== preparedKey,
-      );
-      const previousNode = previous[0]?.closest(".double-face-card") || previous[0] || null;
-      const wasSelected = previous.some((article) => article.dataset.selected === "true");
-      const article = appendPreparedImage(
-        card,
-        query,
-        face,
-        faceIndex,
-        faceCount,
-        blob,
-        container,
-        preparedKey,
-        {
-          stampOptions,
-          output: { ...output, backend },
-          curveMode,
-          curveEnabled,
-          stampMode,
-          stampRemoved,
-          copyrightRemoval,
-          copyrightMode,
-          copyrightRemoved,
-          copyrightAvailable,
-          placeBefore: previousNode,
-          baseKey,
-        },
-      );
-      for (const stale of previous) removePreparedArticle(stale);
-      removeEmptyFaceGroups();
-      if (wasSelected) article.querySelector(".selection-button").applySelection(true);
-      completed += 1;
-    } catch (error) {
-      if (error.name === "AbortError") break;
-      appendPreparedError(
-        `${card.name || query}${faceCount > 1 ? ` (${faceSideName(faceIndex).toLowerCase()})` : ""}`,
-        error,
-        container,
-      );
-      failed += 1;
-    }
-  }
+  const settings = { stampOptions, copyrightRemoval };
+  await Promise.allSettled(jobs.map((job) => prepareBatchJob(job, batch, settings, signal)));
+  batch.finished = true;
 
+  // Faces left unprepared by cancelling lose their placeholders.
+  for (const job of jobs) job.placeholder.remove();
+  removeEmptyFaceGroups();
   for (const { faceContainers, flipButton } of faceGroups.values()) {
     flipButton.disabled = !faceContainers.every(
       (faceContainer) => faceContainer.childElementCount > 0,
@@ -1812,10 +2010,12 @@ async function prepareAllImages() {
 
   activeController = null;
   cancelButton.hidden = true;
+  prepareProgress.hidden = true;
   pruneBaseImages();
   updateSelectionControls();
   updateQueryCount();
-  const cpuMessage = usedCpu
+  const { completed, failed } = batch;
+  const cpuMessage = batch.usedCpu
     ? " AI upscaling ran on the CPU because this browser does not offer WebGPU; " +
       "current Chrome, Edge and Safari use the GPU and are much faster."
     : "";
@@ -1826,9 +2026,12 @@ async function prepareAllImages() {
       `Finished: ${completed} prepared, ${failed} failed.${cpuMessage}`;
   } else {
     const retainedMessage = retained > 0 ? ` ${retained} already prepared.` : "";
+    const parallelMessage = batch.peakRunning > 1 ? `, up to ${batch.peakRunning} at a time` : "";
+    const backend = output.upscaler === RESIZE_ONLY ? null : aiBackend;
     preparedStatus.textContent =
-      `Finished: ${completed} ${completed === 1 ? "image" : "images"} prepared ` +
-      `(${describeOutput(output)}).${retainedMessage}${cpuMessage}`;
+      `Finished: ${completed} ${completed === 1 ? "image" : "images"} prepared in ` +
+      `${formatDuration(performance.now() - startedAt)}${parallelMessage} ` +
+      `(${describeOutput({ ...output, backend })}).${retainedMessage}${cpuMessage}`;
   }
 }
 

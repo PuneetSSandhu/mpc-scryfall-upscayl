@@ -736,7 +736,8 @@ textarea:disabled {
 
 /* ---------- Card ---------- */
 
-.card-result {
+.card-result,
+.prepare-placeholder {
   min-width: 0;
   display: flex;
   flex-direction: column;
@@ -761,7 +762,8 @@ textarea:disabled {
   padding: 12px 12px 10px;
 }
 
-.card-result h3 {
+.card-result h3,
+.prepare-placeholder h3 {
   margin-bottom: 2px;
   padding-right: 32px;
   color: var(--text);
@@ -894,6 +896,58 @@ textarea:disabled {
 
 #prepared-results .card-image {
   aspect-ratio: auto;
+}
+
+/* A face waiting for, or being prepared in, a batch: its scan dimmed inside
+   the MPC template's proportions, with the face's progress over it. */
+.prepare-placeholder:not([data-phase="queued"]) {
+  border-color: rgb(240 189 103 / 40%);
+}
+
+.prepare-placeholder-frame {
+  position: relative;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  aspect-ratio: 822 / 1122;
+  border-radius: 8px;
+  background: #070a0e;
+}
+
+.prepare-placeholder-frame img {
+  display: block;
+  width: 90.6%;
+  height: auto;
+  aspect-ratio: 745 / 1040;
+  object-fit: contain;
+  filter: grayscale(0.5);
+  opacity: 0.45;
+  transition: opacity 200ms ease, filter 200ms ease;
+}
+
+.prepare-placeholder[data-phase="queued"] .prepare-placeholder-frame img {
+  filter: grayscale(1);
+  opacity: 0.2;
+}
+
+.prepare-placeholder-status {
+  position: absolute;
+  inset: auto 0 0;
+  display: grid;
+  gap: 6px;
+  padding: 28px 10px 10px;
+  background: linear-gradient(transparent, rgb(7 10 14 / 92%) 40%);
+  color: var(--text);
+  font-size: 0.75rem;
+  line-height: 1.3;
+}
+
+.prepare-placeholder[data-phase="queued"] .prepare-placeholder-status {
+  color: var(--text-muted);
+}
+
+.prepare-placeholder[data-phase="queued"] .search-progress {
+  visibility: hidden;
 }
 
 .image-unavailable {

@@ -398,6 +398,7 @@ export async function prepareCardImage(
   let output;
   let backend = null;
   if (upscaler === RESIZE_ONLY) {
+    onProgress?.({ phase: "finishing", backend });
     output = resizeCanvas(padded, target.width, target.height);
   } else {
     const pixels = padded
