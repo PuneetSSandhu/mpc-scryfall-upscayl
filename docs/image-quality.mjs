@@ -18,7 +18,10 @@ const UNUSABLE = {
   },
 };
 
+// Quiet ratings show no badge: a clean scan needs no attention, and a card
+// still being checked gets its badge only if the check finds a problem.
 const UNCHECKED = {
+  quiet: true,
   level: "pending",
   label: "Scan not checked",
   hint: "This scan's grain and texture have not been checked yet.",
@@ -26,6 +29,7 @@ const UNCHECKED = {
 
 const MEASURED = {
   clean: {
+    quiet: true,
     level: "high",
     label: "Clean scan",
     hint: "Checked: smooth border and clean art and text box. It should print and extend into the bleed cleanly.",

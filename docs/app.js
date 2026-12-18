@@ -43,7 +43,7 @@ import {
   isUnusableImage,
   measuredQuality,
   scanQuality,
-} from "./image-quality.mjs?v=8";
+} from "./image-quality.mjs?v=9";
 import { analyzeScan, grainScore, rateScan } from "./scan-analysis.mjs?v=5";
 
 const STORAGE_KEY = "mpc-scryfall-library-searches-v1";
@@ -68,6 +68,8 @@ const SAMPLE_DECK = [
 ].join("\n");
 const prepareButton = document.querySelector("#prepare-button");
 const prepareSummary = document.querySelector("#prepare-summary");
+const sortSelect = document.querySelector("#card-sort");
+const SORT_KEY = "mpc-card-sort-v1";
 const PREPARE_PACE_KEY = "mpc-prepare-pace-v1";
 const stampRemovalToggle = document.querySelector("#remove-security-stamps");
 const stampTypeOptions = document.querySelector("#stamp-types");
@@ -509,6 +511,7 @@ function applyPrintingSelection(card, query, article, select) {
   removePreparedPrinting(article.dataset.cardId);
   article.replaceWith(makeCardResult(card, newQuery));
   updatePrepareSummary();
+  sortResults();
   setStatus(
     `Changed ${card.name} to ${formatPrinting(card)}. The search list was updated.`,
     "success",
@@ -844,6 +847,97 @@ function makeFaceFlipButton(card, faceCount, onFlip) {
   return button;
 }
 
+// ---------- Sorting the card grid ----------
+// Reorders the cards on the page only; the search list, and so the order of
+// the print files, stays as written.
+
+const COLOR_ORDER = ["W", "U", "B", "R", "G"];
+
+function cardColors(card) {
+  return card.colors || card.card_faces?.[0]?.colors || [];
+}
+
+// Mono-coloured in WUBRG order, then multicoloured, colourless, and lands.
+function colorRank(card) {
+  const typeLine = card.type_line || card.card_faces?.[0]?.type_line || "";
+  if (/\bLand\b/.test(typeLine)) return 8;
+  const colors = cardColors(card);
+  if (colors.length === 0) return 7;
+  if (colors.length > 1) return 5 + colors.length / 10;
+  return COLOR_ORDER.indexOf(colors[0]);
+}
+
+const GRAIN_TIER = { grainy: 2, light: 1, clean: 0 };
+
+function grainRank(card) {
+  if (isUnusableImage(card)) return 100;
+  const analysis = scanAnalyses.get(card.id);
+  if (!analysis) return -1;
+  // Tiers are 10 apart, more than any grain score, so a rating always
+  // outranks the score inside it.
+  return GRAIN_TIER[rateScan(analysis).rating] * 10 + Math.min(9.9, grainScore(analysis));
+}
+
+const byName = (a, b) => (a.card.name || "").localeCompare(b.card.name || "");
+
+const SORTS = {
+  list: (a, b) => a.index - b.index,
+  name: (a, b) => byName(a, b) || a.index - b.index,
+  color: (a, b) => colorRank(a.card) - colorRank(b.card) || byName(a, b),
+  mana: (a, b) => (a.card.cmc ?? 0) - (b.card.cmc ?? 0) || byName(a, b),
+  // Worst first, by rating (unusable image, grainy, light grain, clean),
+  // then by grain within a rating; cards not yet checked go last.
+  grain: (a, b) => grainRank(b.card) - grainRank(a.card) || byName(a, b),
+};
+
+let sortFrame = 0;
+
+function sortResults() {
+  const compare = SORTS[sortSelect.value] || SORTS.list;
+  const listIndex = new Map(foundCards.map(({ card }, index) => [card.id, index]));
+  const articles = [...results.children].filter((item) => item.matches(".card-result"));
+  const entries = articles
+    .map((article) => {
+      const index = listIndex.get(article.dataset.cardId);
+      return index === undefined ? null : { article, card: foundCards[index].card, index };
+    })
+    .filter(Boolean)
+    .sort(compare);
+  // Only moves cards that are out of place, so focus and hover survive.
+  let previous = null;
+  for (const { article } of entries) {
+    const expected = previous ? previous.nextElementSibling : results.querySelector(".card-result");
+    if (article !== expected) {
+      if (previous) previous.after(article);
+      else results.prepend(article);
+    }
+    previous = article;
+  }
+}
+
+function scheduleResultSort() {
+  if (sortFrame) return;
+  sortFrame = requestAnimationFrame(() => {
+    sortFrame = 0;
+    sortResults();
+  });
+}
+
+try {
+  const savedSort = localStorage.getItem(SORT_KEY);
+  if (savedSort && SORTS[savedSort]) sortSelect.value = savedSort;
+} catch {
+  // The default order applies.
+}
+sortSelect.addEventListener("change", () => {
+  try {
+    localStorage.setItem(SORT_KEY, sortSelect.value);
+  } catch {
+    // The choice still applies for this visit.
+  }
+  sortResults();
+});
+
 // ---------- Scan quality ----------
 
 const SCAN_ANALYSIS_KEY = "mpc-scan-grain-v3";
@@ -885,6 +979,8 @@ const scanQualities = new WeakMap();
 function showScanQuality(badge, quality) {
   badge.className = `scan-badge scan-badge--${quality.level}`;
   badge.textContent = quality.label;
+  badge.hidden = Boolean(quality.quiet);
+  if (badge.hidden && scanTip.anchor === badge) hideScanTip();
   badge.tabIndex = 0;
   badge.setAttribute("aria-label", `${quality.label}: ${quality.hint}`);
   scanQualities.set(badge, quality);
@@ -1079,7 +1175,10 @@ function checkScanQuality(card, article, badge) {
     showScanQuality(badge, measuredQuality(card, rateScan(analysis), analysis));
     const upgrade = article.querySelector(".scan-upgrade");
     if (upgrade) upgrade.hidden = !isWeakScan(card);
-    if (badge.isConnected) updatePrepareSummary();
+    if (badge.isConnected) {
+      updatePrepareSummary();
+      if (sortSelect.value === "grain") scheduleResultSort();
+    }
   };
   if (scanAnalyses.has(card.id)) {
     apply(scanAnalyses.get(card.id));
@@ -1087,6 +1186,7 @@ function checkScanQuality(card, article, badge) {
   }
   if (typeof OffscreenCanvas !== "function") return;
   showScanQuality(badge, {
+    quiet: true,
     level: "pending",
     label: "Checking scan…",
     hint: "Checking this scan's grain and texture.",
@@ -1307,6 +1407,7 @@ async function useSuggestedName(query, name, item) {
   } else {
     foundCards.push({ card, query: name });
     item.replaceWith(makeCardResult(card, name));
+    sortResults();
     setStatus(`Replaced “${query}” with ${name}.`, "success");
   }
   reconcilePreparedResults(getQueries());
@@ -2946,6 +3047,7 @@ async function searchCards() {
     );
   }
   if (found === 0 && failed === 0) appendEmptyState();
+  sortResults();
   reconcilePreparedResults(queries);
 }
 

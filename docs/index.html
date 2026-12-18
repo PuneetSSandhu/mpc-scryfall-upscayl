@@ -123,8 +123,8 @@
     </script>
     <link rel="icon" href="./favicon.svg?v=3" type="image/svg+xml">
     <script src="./theme.js?v=3"></script>
-    <link rel="stylesheet" href="./styles.css?v=37">
-    <script type="module" src="./app.js?v=112"></script>
+    <link rel="stylesheet" href="./styles.css?v=39">
+    <script type="module" src="./app.js?v=114"></script>
   </head>
   <body>
     <div class="page-shell">
@@ -294,6 +294,17 @@
               ></progress>
               <p id="search-progress-meta" class="progress-meta" hidden></p>
             </div>
+          </div>
+
+          <div class="sort-bar">
+            <label class="sort-label" for="card-sort">Sort cards</label>
+            <select id="card-sort" class="select sort-select">
+              <option value="list">List order</option>
+              <option value="name">Name (A–Z)</option>
+              <option value="color">Colour (WUBRG)</option>
+              <option value="mana">Mana value</option>
+              <option value="grain">Scan grain (grainiest first)</option>
+            </select>
           </div>
 
           <div id="results" class="results-grid" aria-live="polite">
