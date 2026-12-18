@@ -2,9 +2,10 @@
 
 import {
   applyCardMasks,
+  planBleed,
   prepareCardImage,
   RESIZE_ONLY,
-} from "./image-processing.js?v=68";
+} from "./image-processing.js?v=69";
 import { AI_UPSCALERS, DEFAULT_UPSCALER } from "./ai-upscaler.mjs?v=1";
 import { planWorkerCount } from "./parallelism.mjs?v=1";
 import { WorkerPool } from "./worker-pool.mjs?v=1";
@@ -37,6 +38,13 @@ import {
   getBatchablePrintingQueries,
   ScryfallFetchError,
 } from "./scryfall-client.mjs?v=14";
+import {
+  cleanerPrintingCandidates,
+  isUnusableImage,
+  measuredQuality,
+  scanQuality,
+} from "./image-quality.mjs?v=8";
+import { analyzeScan, grainScore, rateScan } from "./scan-analysis.mjs?v=5";
 
 const STORAGE_KEY = "mpc-scryfall-library-searches-v1";
 const OUTPUT_SETTINGS_KEY = "mpc-scryfall-output-settings-v1";
@@ -169,6 +177,9 @@ function updateQueryCount() {
   for (const button of document.querySelectorAll(".card-remove-button")) {
     button.disabled = activeController !== null;
   }
+  for (const button of results.querySelectorAll(".scan-upgrade")) {
+    button.disabled = activeController !== null;
+  }
   for (const button of results.querySelectorAll(".error-result button")) {
     button.disabled = activeController !== null;
   }
@@ -221,6 +232,8 @@ function updatePrepareSummary() {
   ];
   if (faces !== foundCards.length) parts.push(`${faces} print files`);
   if (notFound) parts.push(`${notFound} not found`);
+  const weakScans = foundCards.filter(({ card }) => isWeakScan(card)).length;
+  if (weakScans) parts.push(`${weakScans} grainy ${weakScans === 1 ? "scan" : "scans"}`);
   const msPerFace = readPrepareCost(getOutputOptions());
   if (msPerFace) {
     const total = msPerFace * faces;
@@ -432,8 +445,14 @@ function formatPrinting(card) {
   const finishes = card.finishes?.length
     ? ` · ${card.finishes.join("/")}`
     : "";
+  const analysis = scanAnalyses.get(card.id);
+  const quality = isUnusableImage(card)
+    ? ` · ⚠ ${scanQuality(card).label.toLowerCase()}`
+    : analysis
+      ? ` · ${measuredQuality(card, rateScan(analysis), analysis).label.toLowerCase()}`
+      : "";
   return `${card.set_name || setCode} (${setCode}) · #${collectorNumber}` +
-    `${releaseYear ? ` · ${releaseYear}` : ""} · ${language}${finishes}`;
+    `${releaseYear ? ` · ${releaseYear}` : ""} · ${language}${finishes}${quality}`;
 }
 
 async function waitForScryfallRequest(signal) {
@@ -489,6 +508,7 @@ function applyPrintingSelection(card, query, article, select) {
   cachedSearchKey = JSON.stringify(getQueries());
   removePreparedPrinting(article.dataset.cardId);
   article.replaceWith(makeCardResult(card, newQuery));
+  updatePrepareSummary();
   setStatus(
     `Changed ${card.name} to ${formatPrinting(card)}. The search list was updated.`,
     "success",
@@ -742,6 +762,50 @@ function makePrintingSelector(card, query, article) {
     return loading;
   };
 
+  // A grainy scan gets a button that checks other printings' images and
+  // switches to the cleanest one, if any is cleaner.
+  const upgrade = appendText(control, "button", "button button-secondary button-sm scan-upgrade", "Find a cleaner printing");
+  upgrade.type = "button";
+  upgrade.hidden = !isWeakScan(card);
+  upgrade.disabled = activeController !== null;
+  upgrade.addEventListener("click", async () => {
+    if (activeController) return;
+    upgrade.disabled = true;
+    await loadPrintings();
+    if (!printings) {
+      upgrade.disabled = false;
+      return;
+    }
+    const candidates = cleanerPrintingCandidates(card, printings);
+    let best = null;
+    let bestScore = scanAnalyses.has(card.id) ? grainScore(scanAnalyses.get(card.id)) : Infinity;
+    for (const [index, candidate] of candidates.entries()) {
+      message.textContent = `Checking printing ${index + 1} of ${candidates.length} for a cleaner scan…`;
+      try {
+        const analysis = await analyzeCardCached(candidate);
+        const score = grainScore(analysis);
+        // Only a clear improvement is worth changing the printing for.
+        if (score < bestScore * 0.8) {
+          best = candidate;
+          bestScore = score;
+        }
+      } catch {
+        // An image that cannot be read is simply not a candidate.
+      }
+      if (!article.isConnected) return;
+    }
+    if (!best) {
+      upgrade.remove();
+      message.textContent = candidates.length
+        ? `None of the ${candidates.length} other printings checked has a cleaner scan.`
+        : "This card has no other printing on Scryfall.";
+      return;
+    }
+    message.textContent = "";
+    select.value = best.id;
+    applyPrintingSelection(best, query, article, select);
+  });
+
   select.addEventListener("focus", loadPrintings);
   select.addEventListener("pointerdown", loadPrintings);
   select.addEventListener("click", loadPrintings);
@@ -780,6 +844,286 @@ function makeFaceFlipButton(card, faceCount, onFlip) {
   return button;
 }
 
+// ---------- Scan quality ----------
+
+const SCAN_ANALYSIS_KEY = "mpc-scan-grain-v3";
+const MAX_STORED_SCAN_ANALYSES = 2000;
+// card id -> { borderGrain, centreGrain } for the card's grainiest face.
+const scanAnalyses = new Map(
+  (() => {
+    try {
+      return JSON.parse(localStorage.getItem(SCAN_ANALYSIS_KEY) || "[]");
+    } catch {
+      return [];
+    }
+  })(),
+);
+let scanCheckQueue = Promise.resolve();
+
+function storeScanAnalysis(cardId, analysis) {
+  scanAnalyses.delete(cardId);
+  scanAnalyses.set(cardId, analysis);
+  while (scanAnalyses.size > MAX_STORED_SCAN_ANALYSES) {
+    scanAnalyses.delete(scanAnalyses.keys().next().value);
+  }
+  try {
+    localStorage.setItem(SCAN_ANALYSIS_KEY, JSON.stringify([...scanAnalyses]));
+  } catch {
+    // Results still apply for this visit.
+  }
+}
+
+// Grainy once checked; a placeholder or missing image is always a problem.
+function isWeakScan(card) {
+  if (isUnusableImage(card)) return true;
+  const analysis = scanAnalyses.get(card.id);
+  return analysis ? rateScan(analysis).rating === "grainy" : false;
+}
+
+const scanQualities = new WeakMap();
+
+function showScanQuality(badge, quality) {
+  badge.className = `scan-badge scan-badge--${quality.level}`;
+  badge.textContent = quality.label;
+  badge.tabIndex = 0;
+  badge.setAttribute("aria-label", `${quality.label}: ${quality.hint}`);
+  scanQualities.set(badge, quality);
+  if (scanTip.anchor === badge) renderScanTip(badge);
+}
+
+// ---------- Scan badge popover ----------
+// One shared popover, opened at once on hover, keyboard focus or tap, and
+// placed on the page rather than inside the card so the card does not clip
+// it. It flips above the badge when there is no room below.
+
+const scanTip = {
+  element: null,
+  anchor: null,
+  hideTimer: null,
+};
+
+function scanTipElement() {
+  if (!scanTip.element) {
+    scanTip.element = document.createElement("div");
+    scanTip.element.id = "scan-tip";
+    scanTip.element.className = "scan-tip";
+    scanTip.element.setAttribute("role", "tooltip");
+    scanTip.element.hidden = true;
+    scanTip.element.addEventListener("pointerenter", () => clearTimeout(scanTip.hideTimer));
+    scanTip.element.addEventListener("pointerleave", () => hideScanTip(120));
+    document.body.append(scanTip.element);
+  }
+  return scanTip.element;
+}
+
+function renderScanTip(badge) {
+  const quality = scanQualities.get(badge);
+  const tip = scanTipElement();
+  tip.replaceChildren();
+  if (!quality) return;
+  tip.dataset.level = quality.level;
+  const title = appendText(tip, "strong", "scan-tip-title", quality.label);
+  title.dataset.level = quality.level;
+  appendText(tip, "p", "scan-tip-text", quality.summary || quality.hint);
+  for (const stat of quality.stats || []) {
+    const row = document.createElement("div");
+    row.className = "scan-tip-stat";
+    if (!stat.counts) row.dataset.ignored = "true";
+    const head = document.createElement("div");
+    head.className = "scan-tip-stat-head";
+    appendText(head, "span", "", stat.name);
+    const over = stat.counts && stat.value >= stat.limit;
+    appendText(head, "span", over ? "scan-tip-value is-over" : "scan-tip-value", stat.value.toFixed(1));
+    row.append(head);
+    // The bar runs to twice the limit; the tick marks the limit.
+    const bar = document.createElement("div");
+    bar.className = "scan-tip-bar";
+    const fill = document.createElement("span");
+    fill.className = over ? "scan-tip-fill is-over" : "scan-tip-fill";
+    fill.style.width = `${Math.min(100, (stat.value / (stat.limit * 2)) * 100)}%`;
+    const tick = document.createElement("span");
+    tick.className = "scan-tip-tick";
+    bar.append(fill, tick);
+    row.append(bar);
+    appendText(row, "span", "scan-tip-note", stat.note);
+    tip.append(row);
+  }
+  if (quality.bleed) appendText(tip, "p", "scan-tip-bleed", quality.bleed);
+  if (quality.stats) appendText(tip, "p", "scan-tip-scale", "Lower is cleaner; the tick marks where a scan counts as grainy.");
+}
+
+function placeScanTip(badge) {
+  const tip = scanTipElement();
+  const margin = 8;
+  const box = badge.getBoundingClientRect();
+  tip.style.left = "0px";
+  tip.style.top = "0px";
+  const { width, height } = tip.getBoundingClientRect();
+  const left = Math.min(
+    Math.max(margin, box.left + box.width / 2 - width / 2),
+    window.innerWidth - width - margin,
+  );
+  const below = box.bottom + margin;
+  const above = box.top - margin - height;
+  const placeAbove = below + height > window.innerHeight - margin && above >= margin;
+  tip.dataset.side = placeAbove ? "above" : "below";
+  tip.style.left = `${left}px`;
+  tip.style.top = `${placeAbove ? above : below}px`;
+}
+
+function showScanTip(badge) {
+  if (!scanQualities.has(badge)) return;
+  clearTimeout(scanTip.hideTimer);
+  if (scanTip.anchor && scanTip.anchor !== badge) scanTip.anchor.removeAttribute("aria-describedby");
+  scanTip.anchor = badge;
+  renderScanTip(badge);
+  const tip = scanTipElement();
+  tip.hidden = false;
+  badge.setAttribute("aria-describedby", tip.id);
+  placeScanTip(badge);
+}
+
+function hideScanTip(delay = 0) {
+  clearTimeout(scanTip.hideTimer);
+  scanTip.hideTimer = setTimeout(() => {
+    if (scanTip.element) scanTip.element.hidden = true;
+    scanTip.anchor?.removeAttribute("aria-describedby");
+    scanTip.anchor = null;
+  }, delay);
+}
+
+document.addEventListener("pointerover", (event) => {
+  const badge = event.target.closest?.(".scan-badge");
+  if (badge && event.pointerType !== "touch") showScanTip(badge);
+});
+document.addEventListener("pointerout", (event) => {
+  const badge = event.target.closest?.(".scan-badge");
+  // A short grace period lets the pointer move onto the popover.
+  if (badge && !badge.contains(event.relatedTarget)) hideScanTip(120);
+});
+document.addEventListener("focusin", (event) => {
+  const badge = event.target.closest?.(".scan-badge");
+  if (badge) showScanTip(badge);
+});
+document.addEventListener("focusout", (event) => {
+  if (event.target.closest?.(".scan-badge")) hideScanTip(120);
+});
+// Tap or click toggles it, for touch screens.
+document.addEventListener("click", (event) => {
+  const badge = event.target.closest?.(".scan-badge");
+  if (badge) {
+    if (scanTip.anchor === badge && !scanTip.element.hidden) hideScanTip();
+    else showScanTip(badge);
+  } else if (scanTip.anchor && !event.target.closest?.(".scan-tip")) {
+    hideScanTip();
+  }
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && scanTip.anchor) hideScanTip();
+});
+// Scrolling moves the badge away; the popover goes with it rather than float.
+window.addEventListener("scroll", () => {
+  if (scanTip.anchor) hideScanTip();
+}, { passive: true });
+window.addEventListener("resize", () => {
+  if (scanTip.anchor) hideScanTip();
+});
+
+async function analyzeCard(card) {
+  // Every face is checked; the grainiest decides.
+  let result = null;
+  for (const { face } of cardFaces(card)) {
+    const url = face.image_uris?.png;
+    if (!url) continue;
+    const response = await fetch(url, { mode: "cors" });
+    if (!response.ok) throw new Error(`image request failed (${response.status})`);
+    const bitmap = await createImageBitmap(await response.blob());
+    const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+    const context = canvas.getContext("2d", { willReadFrequently: true });
+    context.drawImage(bitmap, 0, 0);
+    bitmap.close();
+    const pixels = context.getImageData(0, 0, canvas.width, canvas.height);
+    // Edge grain only matters where the bleed will be a flat fill.
+    const bleed = planBleed(card, pixels);
+    const flatEdges = !bleed.mirrored ? "all" : bleed.curveDetected ? "bottom" : "none";
+    const analysis = analyzeScan(pixels, { flatEdges });
+    result = result
+      ? {
+          borderGrain: Math.max(result.borderGrain, analysis.borderGrain),
+          edgeGrain: Math.max(result.edgeGrain, analysis.edgeGrain),
+          centreGrain: Math.max(result.centreGrain, analysis.centreGrain),
+          flatEdges: result.flatEdges === "all" || analysis.flatEdges === "all"
+            ? "all"
+            : result.flatEdges === "bottom" || analysis.flatEdges === "bottom" ? "bottom" : "none",
+        }
+      : analysis;
+  }
+  if (!result) throw new Error("no image to check");
+  return result;
+}
+
+async function analyzeCardCached(card) {
+  if (scanAnalyses.has(card.id)) return scanAnalyses.get(card.id);
+  const analysis = await analyzeCard(card);
+  storeScanAnalysis(card.id, analysis);
+  return analysis;
+}
+
+// Checks a card's image in the background, one card at a time so a long
+// list does not hold up the page, then updates its badge and switch button.
+function checkScanQuality(card, article, badge) {
+  if (isUnusableImage(card)) return;
+  // The card may not be on the page yet (it is built before being
+  // inserted), so a cached result is applied to it directly.
+  const apply = (analysis) => {
+    showScanQuality(badge, measuredQuality(card, rateScan(analysis), analysis));
+    const upgrade = article.querySelector(".scan-upgrade");
+    if (upgrade) upgrade.hidden = !isWeakScan(card);
+    if (badge.isConnected) updatePrepareSummary();
+  };
+  if (scanAnalyses.has(card.id)) {
+    apply(scanAnalyses.get(card.id));
+    return;
+  }
+  if (typeof OffscreenCanvas !== "function") return;
+  showScanQuality(badge, {
+    level: "pending",
+    label: "Checking scan…",
+    hint: "Checking this scan's grain and texture.",
+  });
+  scanCheckQueue = scanCheckQueue.then(async () => {
+    if (!badge.isConnected) return;
+    try {
+      const analysis = await analyzeCardCached(card);
+      if (badge.isConnected) apply(analysis);
+    } catch {
+      showScanQuality(badge, scanQuality(card));
+    }
+  });
+}
+
+// Opens a Scryfall PNG for viewing in a new tab instead of downloading it:
+// the tab opens at once (so popup blockers allow it), then shows the image
+// from a local copy, which the browser displays rather than saves.
+async function openImageInTab(pngUrl, fallbackUrl) {
+  const tab = window.open("", "_blank");
+  if (!tab) {
+    window.open(fallbackUrl, "_blank", "noopener");
+    return;
+  }
+  tab.opener = null;
+  try {
+    const response = await fetch(pngUrl, { mode: "cors" });
+    if (!response.ok) throw new Error(`image request failed (${response.status})`);
+    const url = URL.createObjectURL(await response.blob());
+    tab.location.href = url;
+    // The tab has loaded the image well before this.
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  } catch {
+    tab.location.href = fallbackUrl;
+  }
+}
+
 function makeCardResult(card, query, note = "") {
   const article = document.createElement("article");
   article.className = "card-result";
@@ -794,6 +1138,8 @@ function makeCardResult(card, query, note = "") {
     "",
     `${card.set_name || card.set?.toUpperCase() || "Unknown set"} · ${card.collector_number || "—"}`,
   );
+  const badge = appendText(header, "span", "scan-badge", "");
+  showScanQuality(badge, scanQuality(card));
   header.append(
     makeRemoveButton(card, card.name || query, () => ({ query, article })),
   );
@@ -818,9 +1164,18 @@ function makeCardResult(card, query, note = "") {
     const imageUrl = face.image_uris.png || face.image_uris.large;
     const imageLink = document.createElement("a");
     imageLink.className = "card-image-link";
-    imageLink.href = imageUrl;
+    // Scryfall serves its PNGs as downloads; its large JPG opens in the
+    // browser, so it backs middle-clicks and "open in new tab".
+    imageLink.href = face.image_uris.large || imageUrl;
     imageLink.target = "_blank";
     imageLink.rel = "noopener noreferrer";
+    if (face.image_uris.png) {
+      imageLink.addEventListener("click", (event) => {
+        if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        openImageInTab(face.image_uris.png, imageLink.href);
+      });
+    }
     imageLink.setAttribute("aria-label", `Open original image for ${face.name || card.name}`);
 
     const image = document.createElement("img");
@@ -839,6 +1194,8 @@ function makeCardResult(card, query, note = "") {
     facePanel.append(imageLink);
     article.append(facePanel);
   }
+
+  checkScanQuality(card, article, badge);
 
   if (facePanels.length > 1) {
     const flipButton = makeFaceFlipButton(card, facePanels.length, (activeIndex) => {

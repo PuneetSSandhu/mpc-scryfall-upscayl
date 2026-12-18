@@ -1039,6 +1039,189 @@ textarea:disabled {
   line-height: 1.4;
 }
 
+.scan-badge {
+  display: inline-block;
+  margin-top: 6px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  line-height: 1.5;
+  cursor: default;
+  outline-offset: 2px;
+}
+
+.scan-badge:focus-visible {
+  outline: 2px solid var(--accent);
+}
+
+/* ---------- Scan badge popover ---------- */
+
+.scan-tip {
+  position: fixed;
+  z-index: 50;
+  width: min(300px, calc(100vw - 16px));
+  padding: 12px 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow-float);
+  color: var(--text);
+  font-size: 0.78rem;
+  line-height: 1.5;
+  animation: scan-tip-in 110ms ease-out;
+}
+
+.scan-tip[hidden] {
+  display: none;
+}
+
+@keyframes scan-tip-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--tip-shift, -3px));
+  }
+}
+
+.scan-tip[data-side="above"] {
+  --tip-shift: 3px;
+}
+
+.scan-tip-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.86rem;
+}
+
+.scan-tip-title::before {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-faint);
+  content: "";
+}
+
+.scan-tip-title[data-level="high"]::before {
+  background: var(--success);
+}
+
+.scan-tip-title[data-level="low"]::before {
+  background: var(--warning);
+}
+
+.scan-tip-title[data-level="none"]::before {
+  background: var(--danger);
+}
+
+.scan-tip-text {
+  margin: 4px 0 0;
+  color: var(--text-muted);
+}
+
+.scan-tip-stat {
+  margin-top: 10px;
+}
+
+.scan-tip-stat[data-ignored="true"] {
+  opacity: 0.55;
+}
+
+.scan-tip-stat-head {
+  display: flex;
+  justify-content: space-between;
+  font-weight: 700;
+}
+
+.scan-tip-value {
+  font-variant-numeric: tabular-nums;
+}
+
+.scan-tip-value.is-over {
+  color: var(--warning);
+}
+
+.scan-tip-bar {
+  position: relative;
+  height: 6px;
+  margin: 4px 0 3px;
+  border-radius: 999px;
+  background: var(--surface-raised);
+}
+
+.scan-tip-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 999px;
+  background: var(--success);
+}
+
+.scan-tip-fill.is-over {
+  background: var(--warning);
+}
+
+.scan-tip-tick {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  left: 50%;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--text-muted);
+}
+
+.scan-tip-note {
+  color: var(--text-faint);
+  font-size: 0.72rem;
+}
+
+.scan-tip-bleed {
+  margin: 10px 0 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  color: var(--text-muted);
+}
+
+.scan-tip-scale {
+  margin: 4px 0 0;
+  color: var(--text-faint);
+  font-size: 0.7rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .scan-tip {
+    animation: none;
+  }
+}
+
+.scan-badge--high {
+  background: color-mix(in srgb, var(--success) 16%, transparent);
+  color: var(--success);
+}
+
+.scan-badge--low {
+  background: color-mix(in srgb, var(--warning) 18%, transparent);
+  color: var(--warning);
+}
+
+.scan-badge--pending {
+  background: var(--surface-raised);
+  color: var(--text-muted);
+}
+
+.scan-badge--none {
+  background: var(--danger-surface);
+  color: var(--danger);
+}
+
+.scan-upgrade {
+  justify-self: start;
+}
+
+.scan-upgrade[hidden] {
+  display: none;
+}
+
 .card-remove-button {
   position: absolute;
   top: 8px;

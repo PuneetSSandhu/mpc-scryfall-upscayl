@@ -94,6 +94,29 @@ function solidEdgeColor(imageData) {
   return hasSolidColor ? color : null;
 }
 
+// How a card's bleed will be made, decided from the card's layout and its
+// scan: a flat fill in the border colour, or a mirror of the card's own
+// edge (full-art, borderless and extended-art cards without a solid edge).
+// A mirrored card with a solid, curving bottom border also gets a flat fill
+// along the bottom (curveDetected). Shared with the scan-quality check, so
+// it judges seams against the bleed the card will really get.
+export function planBleed(card, original) {
+  const solidColor = solidEdgeColor(original);
+  const isFullArtLayout =
+    card.border_color === "borderless" ||
+    card.full_art === true ||
+    isSecretLairCard(card);
+  const isExtendedArt = isExtendedArtCard(card);
+  const mirrored = (isFullArtLayout || isExtendedArt) && (!solidColor || isExtendedArt);
+  const flattened = extendCardCorners(original);
+  return {
+    solidColor,
+    mirrored,
+    flattened,
+    curveDetected: mirrored && Boolean(detectBottomCurve(flattened)),
+  };
+}
+
 function reflectIndex(index, length) {
   while (index < 0 || index >= length) {
     index = index < 0 ? -index : 2 * length - 2 - index;
@@ -387,17 +410,9 @@ export async function prepareCardImage(
     const sourceContext = sourceCanvas.getContext("2d", { willReadFrequently: true });
     sourceContext.drawImage(bitmap, 0, 0);
     const original = sourceContext.getImageData(0, 0, bitmap.width, bitmap.height);
-    const solidColor = solidEdgeColor(original);
+    const bleedPlan = planBleed(card, original);
+    const { solidColor, mirrored: isMirrored, flattened } = bleedPlan;
     const paddingColor = solidColor || borderColor(original);
-    const isFullArtLayout =
-      card.border_color === "borderless" ||
-      card.full_art === true ||
-      isSecretLairCard(card);
-    const isExtendedArt = isExtendedArtCard(card);
-    const isMirrored =
-      (isFullArtLayout || isExtendedArt) &&
-      (!solidColor || isExtendedArt);
-    const flattened = extendCardCorners(original);
     const pad = bleedPadding(flattened.width, flattened.height);
     padded = isMirrored
       ? mirrorPad(flattened, pad)
@@ -406,7 +421,7 @@ export async function prepareCardImage(
     // Everything stage 2 needs, as plain data so it can be cached and posted.
     maskInfo = {
       mirrored: isMirrored,
-      curveDetected: isMirrored && Boolean(detectBottomCurve(flattened)),
+      curveDetected: bleedPlan.curveDetected,
       // Whether the copyright line can be filled (on a plain border or a
       // textured frame bar), checked once on the scan so the per-card option
       // is only offered where it works.
