@@ -37,7 +37,7 @@ import {
   fetchScryfallPrintings,
   getBatchablePrintingQueries,
   ScryfallFetchError,
-} from "./scryfall-client.mjs?v=14";
+} from "./scryfall-client.mjs?v=15";
 import {
   cleanerPrintingCandidates,
   isUnusableImage,
@@ -59,11 +59,13 @@ import {
 } from "./custom-art.mjs?v=1";
 import {
   buildPdf,
+  CUT_GUIDE_STYLES,
   DEFAULT_HOME_BLEED_MM,
   HOME_BLEED_OPTIONS_MM,
   homePrintCrop,
+  lightUnderMarks,
   PAPER_SIZES,
-} from "./home-print-pdf.mjs?v=1";
+} from "./home-print-pdf.mjs?v=4";
 import { analyzeScan, grainScore, rateScan } from "./scan-analysis.mjs?v=5";
 
 const STORAGE_KEY = "mpc-scryfall-library-searches-v1";
@@ -111,7 +113,7 @@ const customArtInput = document.querySelector("#custom-art-file");
 const customArtButton = document.querySelector("#custom-art-button");
 const pdfPaperSelect = document.querySelector("#pdf-paper");
 const pdfBleedSelect = document.querySelector("#pdf-bleed");
-const pdfGuidesToggle = document.querySelector("#pdf-guides");
+const pdfGuidesSelect = document.querySelector("#pdf-guides");
 const pdfButton = document.querySelector("#pdf-button");
 const pdfSummary = document.querySelector("#pdf-summary");
 const results = document.querySelector("#results");
@@ -207,8 +209,11 @@ function updateQueryCount() {
   queryInput.disabled = activeController !== null;
   importInput.disabled = activeController !== null;
   customArtButton.disabled = activeController !== null;
-  for (const control of results.querySelectorAll(".custom-art-control, .copies-input")) {
+  for (const control of results.querySelectorAll(".custom-art-control")) {
     control.disabled = activeController !== null;
+  }
+  for (const input of preparedResults.querySelectorAll(".copies-input")) {
+    input.disabled = activeController !== null;
   }
   results.classList.toggle("is-busy", activeController !== null);
   for (const select of results.querySelectorAll(".printing-select")) {
@@ -1459,11 +1464,19 @@ function pruneCopies(queries) {
 
 function setEntryCopies(entry, copies) {
   entry.copies = clampCopies(copies);
-  const input = results.querySelector(
-    `.card-result[data-card-id="${CSS.escape(entry.card.id)}"] .copies-input`,
-  );
-  if (input) input.value = String(entry.copies);
   updatePdfSummary();
+}
+
+// Shows each card's count on its prepared tiles: both faces of a double-faced
+// card, and tiles kept from before a new search or deck import.
+function syncCopiesInputs() {
+  const copies = new Map(foundCards.map((entry) => [entry.card.id, entry.copies]));
+  for (const input of preparedResults.querySelectorAll(".copies-input")) {
+    const count = copies.get(input.closest(".card-result").dataset.preparedCardId);
+    // A number still being typed is left alone.
+    if (count === undefined || input.matches(":focus")) continue;
+    input.value = String(count);
+  }
 }
 
 // Another search line found a card already in the results: its copies are
@@ -1491,6 +1504,7 @@ function makeCopiesControl(card) {
     const entry = foundCards.find((result) => result.card.id === card.id);
     if (!entry) return;
     setEntryCopies(entry, input.value);
+    input.value = String(entry.copies);
     if (entry.card.custom) return;
     // Merged lines keep their own counts, which are added again next search.
     const merged = [...(entry.mergedQueries || [])]
@@ -1508,7 +1522,7 @@ function getHomePrintOptions() {
   return {
     paper: PAPER_SIZES[pdfPaperSelect.value] ? pdfPaperSelect.value : "letter",
     bleedMm: HOME_BLEED_OPTIONS_MM.includes(bleed) ? bleed : DEFAULT_HOME_BLEED_MM,
-    guides: pdfGuidesToggle.checked,
+    guides: CUT_GUIDE_STYLES.includes(pdfGuidesSelect.value) ? pdfGuidesSelect.value : "corners",
   };
 }
 
@@ -1533,7 +1547,7 @@ function loadHomePrintSettings() {
   pdfBleedSelect.value = String(
     HOME_BLEED_OPTIONS_MM.includes(saved?.bleedMm) ? saved.bleedMm : DEFAULT_HOME_BLEED_MM,
   );
-  pdfGuidesToggle.checked = saved?.guides !== false;
+  pdfGuidesSelect.value = CUT_GUIDE_STYLES.includes(saved?.guides) ? saved.guides : "corners";
 }
 
 // The prepared faces to print, in the order shown: the selected ones, or all
@@ -1550,6 +1564,7 @@ function homePrintFaces() {
 }
 
 function updatePdfSummary() {
+  syncCopiesInputs();
   const faces = homePrintFaces();
   pdfButton.disabled = faces.length === 0 || activeController !== null || downloadsInProgress;
   pdfButton.textContent = selectedOutputs.size > 0 ? "Create PDF of selected" : "Create PDF";
@@ -1567,7 +1582,7 @@ function updatePdfSummary() {
 }
 
 // Cuts a prepared MPC image down to the card plus the thin home-print bleed.
-async function homePrintImage(blob, bleedMm) {
+async function homePrintImage(blob, bleedMm, guides) {
   const bitmap = await createImageBitmap(blob);
   try {
     const crop = homePrintCrop(bitmap.width, bitmap.height, bleedMm);
@@ -1589,7 +1604,16 @@ async function homePrintImage(blob, bleedMm) {
       canvas.toBlob(resolve, "image/jpeg", PDF_JPEG_QUALITY);
     });
     if (!jpeg) throw new Error("the browser could not encode an image");
-    const image = { jpeg, width: canvas.width, height: canvas.height };
+    const image = {
+      jpeg,
+      width: canvas.width,
+      height: canvas.height,
+      lightMarks: lightUnderMarks(
+        context.getImageData(0, 0, canvas.width, canvas.height),
+        bleedMm,
+        guides,
+      ),
+    };
     canvas.width = 0;
     canvas.height = 0;
     return image;
@@ -1611,7 +1635,7 @@ async function createHomePrintPdf() {
       preparedStatus.textContent = `Adding card ${index + 1} of ${faces.length} to the PDF…`;
       const blob = outputBlobs.get(url);
       if (!blob) throw new Error(`${name} is no longer available. Prepare it again.`);
-      images.push(await homePrintImage(blob, bleedMm));
+      images.push(await homePrintImage(blob, bleedMm, guides));
       for (let copy = 0; copy < copies; copy += 1) order.push(index);
     }
     const { blob, pageCount } = buildPdf({
@@ -1750,7 +1774,6 @@ function makeCardResult(card, query, note = "") {
     article.append(flipButton);
   }
 
-  article.append(makeCopiesControl(card));
   if (card.custom) return article;
 
   const footer = document.createElement("footer");
@@ -2105,6 +2128,8 @@ function appendPreparedImage(
     );
     article.append(proxy);
   }
+
+  article.append(makeCopiesControl(card));
 
   const footer = document.createElement("footer");
   footer.className = "card-result-footer";
@@ -3513,6 +3538,8 @@ async function searchCards() {
   if (results.childElementCount === 0) appendEmptyState();
   sortResults();
   reconcilePreparedResults(queries);
+  // Tiles that were kept may have a new number of copies.
+  updateSelectionControls();
 }
 
 function invalidateSearchResults() {
@@ -3569,7 +3596,7 @@ outputDpiSelect.addEventListener("change", () => {
 selectAllButton.addEventListener("click", toggleSelectAllOutputs);
 downloadAllButton.addEventListener("click", downloadAllImages);
 pdfButton.addEventListener("click", createHomePrintPdf);
-for (const control of [pdfPaperSelect, pdfBleedSelect, pdfGuidesToggle]) {
+for (const control of [pdfPaperSelect, pdfBleedSelect, pdfGuidesSelect]) {
   control.addEventListener("change", saveHomePrintSettings);
 }
 customArtButton.addEventListener("click", () => customArtInput.click());

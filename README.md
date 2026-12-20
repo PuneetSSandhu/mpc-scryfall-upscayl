@@ -57,6 +57,15 @@ flowchart LR
     M --> H["PNG with DPI metadata"]
 ```
 
+### Custom art
+
+**Add your own art** (or dropping images on the card list) adds finished,
+portrait card images that aren't on Scryfall, and **Use my own image** on a
+search result replaces that face's scan. Use at least 745 × 1040 px for the card
+alone or 822 × 1122 px with MPC's bleed; the bleed setting can be changed on each
+card. Images stay in the browser and last until the page is closed or reloaded.
+See [`docs/custom-art.mjs`](./docs/custom-art.mjs).
+
 ### Search and import
 
 - Accepts plain names and Scryfall syntax. Each line resolves to one card: a

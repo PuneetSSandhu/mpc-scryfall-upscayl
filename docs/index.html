@@ -142,7 +142,7 @@
     <link rel="icon" href="./favicon.svg?v=3" type="image/svg+xml">
     <script src="./theme.js?v=3"></script>
     <link rel="stylesheet" href="./styles.css?v=40">
-    <script type="module" src="./app.js?v=115"></script>
+    <script type="module" src="./app.js?v=119"></script>
   </head>
   <body>
     <div class="page-shell">
@@ -181,8 +181,10 @@
           <h1>Create print-ready MTG proxy cards.</h1>
           <p class="intro-copy">
             Find exact Magic printings, add bleed, AI-upscale, and export PNGs
-            sized for MakePlayingCards. Everything runs in your browser — your
-            list is never uploaded to a server.
+            sized for MakePlayingCards, or
+            <a href="#custom-art-section">use your own card art</a>. Everything
+            runs in your browser — your list and images are never uploaded to a
+            server.
           </p>
         </section>
 
@@ -245,6 +247,7 @@
                   <b>Use my own image</b> on a card to replace its scan. Images
                   stay in your browser and are forgotten when you close or
                   reload the page.
+                  <a href="#custom-art-section">See the custom art guide</a>.
                 </p>
               </details>
             </div>
@@ -432,9 +435,13 @@
                   <option value="1.5">1.5 mm</option>
                 </select>
               </label>
-              <label class="switch" for="pdf-guides">
+              <label class="home-print-field" for="pdf-guides">
                 <span>Cut guides</span>
-                <input id="pdf-guides" type="checkbox" role="switch" checked>
+                <select id="pdf-guides" class="select">
+                  <option value="corners">Corner marks</option>
+                  <option value="outline">Full outline</option>
+                  <option value="none">None</option>
+                </select>
               </label>
               <button id="pdf-button" class="button button-primary" type="button" disabled>Create PDF</button>
             </div>
@@ -516,6 +523,63 @@
               allowance (36 pixels per side at 300 DPI, 108 at 900 DPI). Keep
               important text and art inside the red dotted safe area; anything
               between the yellow bleed border and the red safe line may be cut.
+            </p>
+          </aside>
+        </section>
+
+        <section id="custom-art-section" class="panel guide" aria-labelledby="custom-art-heading">
+          <div class="section-header">
+            <h2 id="custom-art-heading">Use your own card art</h2>
+          </div>
+
+          <ol class="guide-steps">
+            <li>
+              <strong>Start with a finished card image</strong>
+              <p>
+                Use a portrait PNG, JPG, WebP or AVIF of the whole card, with its
+                frame and text already in place. The site prints your picture as
+                it is; it doesn't put artwork into a card frame.
+              </p>
+            </li>
+            <li>
+              <strong>Add a new card or replace a scan</strong>
+              <p>
+                Select <b>Add your own art</b>, or drop images on the card list,
+                to add cards that aren't on Scryfall. To change a card you
+                searched for, select <b>Use my own image</b> under its scan.
+                <b>Back to the Scryfall scan</b> undoes it.
+              </p>
+            </li>
+            <li>
+              <strong>Check the bleed, then prepare</strong>
+              <p>
+                The site guesses from the image's shape whether it has bleed. If
+                that's wrong, switch between <b>Card only: add bleed</b> and
+                <b>Bleed already included</b>, then select
+                <b>Prepare print files</b> as usual.
+              </p>
+            </li>
+          </ol>
+
+          <aside class="guide-note" aria-labelledby="custom-art-sizes-heading">
+            <h3 id="custom-art-sizes-heading">Image sizes</h3>
+            <p>
+              Use at least <b>745 × 1040 px</b> for the card alone, or
+              <b>822 × 1122 px</b> with MPC's bleed. For sharper 600 DPI prints,
+              double that: <b>1490 × 2080 px</b> or <b>1644 × 2244 px</b>. Other
+              shapes are cropped to fit, never stretched, and the card shows a
+              warning if much is cropped or the resolution is low.
+            </p>
+          </aside>
+
+          <aside class="guide-note" aria-labelledby="custom-art-tips-heading">
+            <h3 id="custom-art-tips-heading">Good to know</h3>
+            <p>
+              The card is named after its file, so <b>My Commander.png</b> becomes
+              My Commander. For a double-faced card found on Scryfall, flip it to
+              replace each face; for one of your own, add the front and back as
+              two images. Images never leave your browser and are forgotten when
+              you close or reload the page, so keep your originals.
             </p>
           </aside>
         </section>

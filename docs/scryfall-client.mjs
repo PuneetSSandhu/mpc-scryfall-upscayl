@@ -1,3 +1,10 @@
+import {
+  buildNameIndex,
+  findClosestNames,
+  matchesWordStarts,
+  splitNameWords,
+} from "./name-match.mjs?v=1";
+
 const API_ROOT = "https://api.scryfall.com";
 const MIN_RATE_LIMIT_RETRY_DELAY_MS = 30000;
 const INITIAL_RATE_LIMIT_RETRY_DELAY_MS = 30000;
@@ -11,7 +18,9 @@ const CARD_CACHE_INDEX_STORAGE_KEY = "mpc-scryfall-card-cache-index-v1";
 const CARD_CACHE_ENTRY_STORAGE_PREFIX = "mpc-scryfall-card-cache-entry-v1:";
 const CARD_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const MAX_CACHED_CARDS = 200;
+const MAX_CORRECTED_SEARCHES = 20;
 const printingsCache = new Map();
+const nameIndexCache = new WeakMap();
 
 export { CARD_CACHE_TTL_MS };
 
@@ -585,34 +594,103 @@ export function queryCardName(query) {
   return /[=<>]|:(?!\s)/.test(name) ? "" : name;
 }
 
-// Up to `limit` real card names close to a query that found nothing, from
-// Scryfall's autocomplete. A typo in the first word can hide every match,
-// so the longest word is tried on its own when the whole name finds none.
+// Card names for a search, most played first; none found is an empty list.
+async function searchNamesByPopularity(search, signal, fetchOptions) {
+  const params = new URLSearchParams({ q: search, unique: "cards", order: "edhrec" });
+  try {
+    const data = await fetchScryfallJson(
+      `${API_ROOT}/cards/search?${params}`,
+      signal,
+      fetchOptions,
+    );
+    return [...new Set((data.data || []).map((card) => card.name))];
+  } catch (error) {
+    if (error.status === 404) return [];
+    throw error;
+  }
+}
+
+function makeNameWordsSearch(words) {
+  return words.map((word) => `name:"${word}"`).join(" ");
+}
+
+// Every card name, downloaded on the first misspelling and kept for the page.
+function getNameIndex(signal, fetchOptions) {
+  const key = fetchOptions.fetchImpl;
+  if (!nameIndexCache.has(key)) {
+    const index = fetchScryfallJson(
+      `${API_ROOT}/catalog/card-names`,
+      signal,
+      fetchOptions,
+    ).then((data) => buildNameIndex(data.data || []));
+    nameIndexCache.set(key, index);
+    index.catch(() => nameIndexCache.delete(key));
+  }
+  return nameIndexCache.get(key);
+}
+
+async function findMisspelledNames(name, signal, fetchOptions) {
+  const matches = findClosestNames(name, await getNameIndex(signal, fetchOptions));
+  if (!matches.length) return [];
+
+  // Many names can be equally close ("ligtning"), so search for the corrected
+  // words rather than for each name to learn which of them are popular.
+  const searches = new Set();
+  let length = 0;
+  for (const { words } of matches) {
+    const search = `(${makeNameWordsSearch(words)})`;
+    if (searches.has(search)) continue;
+    length += search.length + 4;
+    if (length > MAX_BATCH_QUERY_LENGTH || searches.size >= MAX_CORRECTED_SEARCHES) break;
+    searches.add(search);
+  }
+  let popular = [];
+  try {
+    popular = await searchNamesByPopularity(
+      [...searches].join(" or "),
+      signal,
+      fetchOptions,
+    );
+  } catch (error) {
+    // The order is a nicety; the names themselves are already known.
+    if (error.name === "AbortError") throw error;
+  }
+  const popularity = new Map(popular.map((popularName, rank) => [popularName, rank]));
+  const rank = (match) => popularity.get(match.name) ?? popularity.size;
+  return matches
+    .sort((a, b) => a.cost - b.cost || rank(a) - rank(b))
+    .map((match) => match.name);
+}
+
+// Up to `limit` real card names close to a query that found nothing: names
+// containing every typed word, or else the closest spellings. Both are ordered
+// by how often the cards are played.
 export async function fetchNameSuggestions(
   query,
   signal,
-  { fetchImpl = fetch, beforeFetch = async () => {}, limit = 4 } = {},
+  { fetchImpl = fetch, beforeFetch = async () => {}, limit = 6 } = {},
 ) {
   const name = queryCardName(query);
-  if (name.length < 2) return [];
-  const attempts = [name];
-  const longestWord = name
-    .split(/[\s,]+/)
-    .sort((a, b) => b.length - a.length)[0];
-  if (longestWord && longestWord !== name && longestWord.length >= 4) {
-    attempts.push(longestWord);
+  const words = splitNameWords(name);
+  if (name.length < 2 || !words.length) return [];
+  const fetchOptions = { fetchImpl, beforeFetch };
+
+  let names = await searchNamesByPopularity(
+    makeNameWordsSearch(words),
+    signal,
+    fetchOptions,
+  );
+  if (names.length) {
+    // The search also matches inside words: "sol" finds "Isolated Chapel".
+    const startsWords = names.map((candidate) => matchesWordStarts(name, candidate));
+    names = [
+      ...names.filter((_, index) => startsWords[index]),
+      ...names.filter((_, index) => !startsWords[index]),
+    ];
+  } else {
+    names = await findMisspelledNames(name, signal, fetchOptions);
   }
-  for (const attempt of attempts) {
-    const params = new URLSearchParams({ q: attempt });
-    const data = await fetchScryfallJson(
-      `${API_ROOT}/cards/autocomplete?${params}`,
-      signal,
-      { fetchImpl, beforeFetch },
-    );
-    const names = (data.data || []).filter(
-      (candidate) => candidate.toLowerCase() !== name.toLowerCase(),
-    );
-    if (names.length) return names.slice(0, limit);
-  }
-  return [];
+  return names
+    .filter((candidate) => candidate.toLowerCase() !== name.toLowerCase())
+    .slice(0, limit);
 }

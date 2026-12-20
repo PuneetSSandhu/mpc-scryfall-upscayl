@@ -8,6 +8,8 @@ import { CARD_SIZE_MM, MPC_TEMPLATE_SIZE_MM } from "./print-geometry.mjs?v=4";
 const POINTS_PER_MM = 72 / 25.4;
 const GUIDE_LENGTH_MM = 5;
 const GUIDE_GAP_MM = 0.5;
+const CORNER_MARK_MM = 5;
+export const CUT_GUIDE_STYLES = ["corners", "outline", "none"];
 
 export const PAPER_SIZES = {
   letter: { label: "US Letter", width: 215.9, height: 279.4 },
@@ -51,35 +53,82 @@ export function homePrintCrop(width, height, bleedMm) {
   };
 }
 
-// Short lines in the page margins, lined up with every cut. They stay
-// outside the cards' bleed, so none is left on a trimmed card.
+// Short lines lined up with the cuts, beside each card edge that faces empty
+// paper. They line up a ruler or trimmer and stay outside every card's bleed.
 export function cutGuides(slots, bleedMm, paper) {
-  const lefts = slots.map(({ x }) => x);
-  const tops = slots.map(({ y }) => y);
-  const box = {
-    left: Math.min(...lefts) - bleedMm - GUIDE_GAP_MM,
-    right: Math.max(...lefts) + CARD_SIZE_MM.width + bleedMm + GUIDE_GAP_MM,
-    top: Math.min(...tops) - bleedMm - GUIDE_GAP_MM,
-    bottom: Math.max(...tops) + CARD_SIZE_MM.height + bleedMm + GUIDE_GAP_MM,
-  };
-  const cuts = (starts, size) => [
-    ...new Set(starts.flatMap((start) => [start, start + size]).map((value) => value.toFixed(3))),
-  ].map(Number);
+  const { width, height } = CARD_SIZE_MM;
+  const near = bleedMm + GUIDE_GAP_MM;
+  const far = near + GUIDE_LENGTH_MM;
+  const occupied = (x, y) => slots.some(
+    (slot) => Math.abs(slot.x - x) < 0.01 && Math.abs(slot.y - y) < 0.01,
+  );
+  const stepX = width + bleedMm * 2;
+  const stepY = height + bleedMm * 2;
   const lines = [];
-  for (const x of cuts(lefts, CARD_SIZE_MM.width)) {
-    lines.push([x, Math.max(0, box.top - GUIDE_LENGTH_MM), x, box.top]);
-    lines.push([x, box.bottom, x, Math.min(paper.height, box.bottom + GUIDE_LENGTH_MM)]);
-  }
-  for (const y of cuts(tops, CARD_SIZE_MM.height)) {
-    lines.push([Math.max(0, box.left - GUIDE_LENGTH_MM), y, box.left, y]);
-    lines.push([box.right, y, Math.min(paper.width, box.right + GUIDE_LENGTH_MM), y]);
+  for (const { x, y } of slots) {
+    for (const cut of [x, x + width]) {
+      if (!occupied(x, y - stepY)) lines.push([cut, Math.max(0, y - far), cut, y - near]);
+      if (!occupied(x, y + stepY)) {
+        lines.push([cut, y + height + near, cut, Math.min(paper.height, y + height + far)]);
+      }
+    }
+    for (const cut of [y, y + height]) {
+      if (!occupied(x - stepX, y)) lines.push([Math.max(0, x - far), cut, x - near, cut]);
+      if (!occupied(x + stepX, y)) {
+        lines.push([x + width + near, cut, Math.min(paper.width, x + width + far), cut]);
+      }
+    }
   }
   return lines;
 }
 
+// Lines on each card's own cut line: an angle at every corner, or the whole
+// outline. Corner marks reach out through the bleed to its edge.
+export function cardMarks(slots, bleedMm, style) {
+  const { width, height } = CARD_SIZE_MM;
+  return slots.flatMap(({ x, y }) => {
+    const right = x + width;
+    const bottom = y + height;
+    if (style === "outline") {
+      return [
+        [x, y, right, y],
+        [right, y, right, bottom],
+        [right, bottom, x, bottom],
+        [x, bottom, x, y],
+      ];
+    }
+    return [[x, 1], [right, -1]].flatMap(([cornerX, inX]) =>
+      [[y, 1], [bottom, -1]].flatMap(([cornerY, inY]) => [
+        [cornerX - inX * bleedMm, cornerY, cornerX + inX * CORNER_MARK_MM, cornerY],
+        [cornerX, cornerY - inY * bleedMm, cornerX, cornerY + inY * CORNER_MARK_MM],
+      ]));
+  });
+}
+
+// For each of a card's marks, whether it crosses light pixels and so has to be
+// black instead of white. `pixels` is the cropped card's ImageData.
+export function lightUnderMarks(pixels, bleedMm, style) {
+  if (style === "none") return [];
+  const { width, height, data } = pixels;
+  const scaleX = width / (CARD_SIZE_MM.width + bleedMm * 2);
+  const scaleY = height / (CARD_SIZE_MM.height + bleedMm * 2);
+  const samples = 100;
+  return cardMarks([{ x: bleedMm, y: bleedMm }], bleedMm, style).map(([x1, y1, x2, y2]) => {
+    let total = 0;
+    for (let index = 0; index < samples; index += 1) {
+      const along = (index + 0.5) / samples;
+      const x = Math.min(width - 1, Math.floor((x1 + (x2 - x1) * along) * scaleX));
+      const y = Math.min(height - 1, Math.floor((y1 + (y2 - y1) * along) * scaleY));
+      const offset = (y * width + x) * 4;
+      total += data[offset] * 0.299 + data[offset + 1] * 0.587 + data[offset + 2] * 0.114;
+    }
+    return total / samples > 128;
+  });
+}
+
 const points = (mm) => (mm * POINTS_PER_MM).toFixed(3);
 
-function pageContent(cards, slots, paper, bleedMm, guides) {
+function pageContent(cards, slots, paper, bleedMm, guides, images) {
   const commands = [];
   cards.forEach((image, index) => {
     const { x, y } = slots[index];
@@ -91,21 +140,31 @@ function pageContent(cards, slots, paper, bleedMm, guides) {
       `q ${points(width)} 0 0 ${points(height)} ${points(x - bleedMm)} ${points(bottom)} cm /Im${image} Do Q`,
     );
   });
-  if (guides) {
-    commands.push("0.5 w 0 G");
-    for (const [x1, y1, x2, y2] of cutGuides(slots.slice(0, cards.length), bleedMm, paper)) {
-      commands.push(
-        `${points(x1)} ${points(paper.height - y1)} m ${points(x2)} ${points(paper.height - y2)} l S`,
-      );
+  if (guides !== "none") {
+    const used = slots.slice(0, cards.length);
+    const stroke = (lines) => lines.map(([x1, y1, x2, y2]) =>
+      `${points(x1)} ${points(paper.height - y1)} m ${points(x2)} ${points(paper.height - y2)} l`,
+    ).join(" ") + " S";
+    // White over dark borders, black over light ones and on the paper.
+    const marks = used.flatMap((slot, index) =>
+      cardMarks([slot], bleedMm, guides).map((line, mark) => ({
+        line,
+        light: Boolean(images[cards[index]].lightMarks?.[mark]),
+      })));
+    commands.push("2 J 0.75 w");
+    for (const light of [false, true]) {
+      const lines = marks.filter((mark) => mark.light === light).map(({ line }) => line);
+      if (lines.length) commands.push(`${light ? 0 : 1} G ${stroke(lines)}`);
     }
+    commands.push(`0 J 0.5 w 0 G ${stroke(cutGuides(used, bleedMm, paper))}`);
   }
   return commands.join("\n");
 }
 
-// `images` is [{ jpeg: Blob, width, height }], already cropped with
-// homePrintCrop(); `order` lists an image index per printed card, so copies
+// `images` is [{ jpeg: Blob, width, height, lightMarks }], already cropped
+// with homePrintCrop(), `lightMarks` from lightUnderMarks(); `order` lists an image index per printed card, so copies
 // repeat an index and the picture itself is stored once.
-export function buildPdf({ images, order, paper, bleedMm, guides = true }) {
+export function buildPdf({ images, order, paper, bleedMm, guides = "corners" }) {
   if (order.length === 0) throw new Error("There are no cards to print.");
   const { slots } = sheetLayout(paper, bleedMm);
   const parts = [];
@@ -147,7 +206,7 @@ export function buildPdf({ images, order, paper, bleedMm, guides = true }) {
   });
   for (let page = 0; page < pageCount; page += 1) {
     const cards = order.slice(page * slots.length, (page + 1) * slots.length);
-    const content = pageContent(cards, slots, paper, bleedMm, guides);
+    const content = pageContent(cards, slots, paper, bleedMm, guides, images);
     const resources = [...new Set(cards)]
       .map((index) => `/Im${index} ${imageObject(index)} 0 R`)
       .join(" ");
