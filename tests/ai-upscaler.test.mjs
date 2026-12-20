@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { AI_UPSCALERS, DEFAULT_UPSCALER, planTiles, upscaleTiled } from "../docs/ai-upscaler.mjs";
+import {
+  AI_UPSCALERS,
+  DEFAULT_UPSCALER,
+  mergeArrayAliases,
+  planTiles,
+  upscaleTiled,
+} from "../docs/ai-upscaler.mjs";
 
 function image(width, height) {
   const data = new Uint8ClampedArray(width * height * 4);
@@ -70,4 +76,18 @@ test("tiled upscaling matches upscaling the whole image at once", async () => {
 test("lists the bundled Real-ESRGAN models", () => {
   assert.ok(AI_UPSCALERS[DEFAULT_UPSCALER]);
   for (const model of Object.values(AI_UPSCALERS)) assert.equal(model.scale, 4);
+});
+
+test("merges shader aliases of the same array type and leaves the rest alone", () => {
+  const shader = (output) => [
+    "alias input_value_t = f32;",
+    "alias input_indices_t = array<u32, 6>;",
+    "alias output_value_t = f32;",
+    `alias output_indices_t = ${output};`,
+    "alias other_indices_t = array<u32, 5>;",
+    "var<private> a: array<u32, 6>;",
+  ].join("\n");
+  assert.equal(mergeArrayAliases(shader("array<u32,6>")), shader("input_indices_t"));
+  const distinct = "alias a = vec4<u32>;\nalias b = vec4<u32>;";
+  assert.equal(mergeArrayAliases(distinct), distinct);
 });

@@ -14,7 +14,7 @@ import {
   outputSize,
 } from "./print-geometry.mjs?v=4";
 import { customCrop, shouldUseAi } from "./custom-art.mjs?v=1";
-import { AI_UPSCALERS, aiUpscale, DEFAULT_UPSCALER } from "./ai-upscaler.mjs?v=1";
+import { AI_UPSCALERS, aiUpscale, DEFAULT_UPSCALER } from "./ai-upscaler.mjs?v=2";
 import { resampleArea } from "./resample.mjs?v=1";
 import { setPngDpi } from "./png-dpi.mjs?v=1";
 import { copyrightRegion } from "./copyright-region.mjs?v=3";

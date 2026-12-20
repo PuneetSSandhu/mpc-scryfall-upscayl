@@ -141,7 +141,7 @@ Upscaling runs entirely in the browser with
 | AI · Real-ESRGAN general (default) | `realesr-general-x4v3` | Painted art, which is most cards |
 | AI · Real-ESRGAN illustration | `realesr-animevideov3` | Line art and flat illustration; about twice as fast |
 
-- **Speed:** with WebGPU (current Chrome, Edge and Safari) a card takes a few
+- **Speed:** with WebGPU (current Chrome, Edge, Firefox and Safari) a card takes a few
   seconds on the GPU. Without it, the model runs on the CPU through
   WebAssembly at roughly 40–90 seconds per card; the app says when this
   happens.

@@ -120,10 +120,45 @@ export async function upscaleTiled(
   return { width, height, data };
 }
 
+// ONNX Runtime's shaders name the same array type twice, for example
+// `alias input_indices_t = array<u32, 6>` and `alias output_indices_t =
+// array<u32, 6>`. WGSL treats these as one type, but Firefox on macOS turns
+// them into two incompatible Metal structs and rejects the shader, so the model
+// would fall back to the much slower CPU. Pointing the later aliases at the
+// first one means the same thing in every browser and compiles in Firefox.
+export function mergeArrayAliases(code) {
+  const firstAlias = new Map();
+  return code.replace(
+    /^([ \t]*alias\s+(\w+)\s*=\s*)(array<[^;]+>)(\s*;)/gm,
+    (match, start, name, type, end) => {
+      const key = type.replace(/\s/g, "");
+      if (firstAlias.has(key)) return start + firstAlias.get(key) + end;
+      firstAlias.set(key, name);
+      return match;
+    },
+  );
+}
+
+let shadersPatched = false;
+
+function patchShaderCompilation() {
+  const prototype = globalThis.GPUDevice?.prototype;
+  if (shadersPatched || !prototype) return;
+  shadersPatched = true;
+  const createShaderModule = prototype.createShaderModule;
+  prototype.createShaderModule = function (descriptor) {
+    return createShaderModule.call(this, {
+      ...descriptor,
+      code: mergeArrayAliases(descriptor.code),
+    });
+  };
+}
+
 let ortPromise = null;
 const sessions = new Map();
 
 function loadOrt() {
+  patchShaderCompilation();
   ortPromise ??= import(ORT_MODULE_URL).then((ort) => {
     ort.env.wasm.wasmPaths = { wasm: ORT_WASM_URL };
     // GitHub Pages cannot enable cross-origin isolation, which threads need.
@@ -167,6 +202,7 @@ async function createSession(modelId) {
       return { ort, session, backend: "webgpu" };
     } catch (error) {
       gpuError = error;
+      console.warn("AI upscaling could not use the GPU; using the CPU instead.", error);
     }
   }
   const session = await ort.InferenceSession.create(bytes, {

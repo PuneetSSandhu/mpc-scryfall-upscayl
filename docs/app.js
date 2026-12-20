@@ -5,8 +5,8 @@ import {
   planBleed,
   prepareCardImage,
   RESIZE_ONLY,
-} from "./image-processing.js?v=70";
-import { AI_UPSCALERS, DEFAULT_UPSCALER } from "./ai-upscaler.mjs?v=1";
+} from "./image-processing.js?v=71";
+import { AI_UPSCALERS, DEFAULT_UPSCALER } from "./ai-upscaler.mjs?v=2";
 import { planWorkerCount } from "./parallelism.mjs?v=2";
 import { WorkerPool } from "./worker-pool.mjs?v=1";
 import { createZip } from "./zip-writer.mjs?v=1";
@@ -2614,7 +2614,7 @@ function makePreparedError(label, error) {
 // worker running it.
 const imagePool = new WorkerPool({
   createWorker: () =>
-    new Worker(new URL("./image-worker.js?v=69", import.meta.url), { type: "module" }),
+    new Worker(new URL("./image-worker.js?v=70", import.meta.url), { type: "module" }),
   stallTimeoutMs: WORKER_IDLE_TIMEOUT_MS,
   stallMessage: "Image processing stopped responding. Try again, or choose Standard resize.",
 });
@@ -2657,7 +2657,7 @@ function describePrepareProgress(prefix, progress, output) {
       const percent = Math.round((progress.completed / Math.max(1, progress.total)) * 100);
       const device = progress.backend === "webgpu"
         ? "on the GPU"
-        : "on the CPU; this browser has no WebGPU, so this is slow";
+        : "on the CPU; the GPU is not available to this browser, so this is slow";
       return `${prefix}: AI upscaling ${percent}% ${device}…`;
     }
     case "finishing":
@@ -2918,7 +2918,7 @@ function renderBatchProgress(batch) {
       : aiBackend === "webgpu"
         ? " on the GPU"
         : aiBackend === "wasm"
-          ? " on the CPU (this browser has no WebGPU, so this is slower)"
+          ? " on the CPU (the GPU is not available to this browser, so this is slower)"
           : "";
     activity = `Working on ${active} ${active === 1 ? "image" : "images"}${device}…`;
   }
@@ -3217,8 +3217,8 @@ async function prepareAllImages() {
   updateSelectionControls();
   const { completed, failed } = batch;
   const cpuMessage = batch.usedCpu
-    ? " AI upscaling ran on the CPU because this browser does not offer WebGPU; " +
-      "current Chrome, Edge and Safari use the GPU and are much faster."
+    ? " AI upscaling ran on the CPU because the GPU was not available to this browser; " +
+      "current Chrome, Edge, Firefox and Safari can use it and are much faster."
     : "";
   if (signal.aborted || failed > 0) updateQueryCount();
   if (signal.aborted) {
