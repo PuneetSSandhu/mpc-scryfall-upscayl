@@ -29,7 +29,7 @@
     <meta name="theme-color" content="#fff8ef">
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; connect-src 'self' https://api.scryfall.com https://cards.scryfall.io https://www.googletagmanager.com https://google-analytics.com https://*.google-analytics.com; img-src 'self' https://cards.scryfall.io https://www.googletagmanager.com https://google-analytics.com https://*.google-analytics.com blob:; style-src 'self'; script-src 'self' https://www.googletagmanager.com 'sha256-qHFBFEcP2sxmhO/IIPRCWAYtYyDe+sflp7oUZ96sbxg='; worker-src 'self'; base-uri 'self'; object-src 'none'"
+      content="default-src 'self'; connect-src 'self' blob: https://api.scryfall.com https://cards.scryfall.io https://www.googletagmanager.com https://google-analytics.com https://*.google-analytics.com; img-src 'self' https://cards.scryfall.io https://www.googletagmanager.com https://google-analytics.com https://*.google-analytics.com blob:; style-src 'self'; script-src 'self' https://www.googletagmanager.com 'sha256-qHFBFEcP2sxmhO/IIPRCWAYtYyDe+sflp7oUZ96sbxg='; worker-src 'self'; base-uri 'self'; object-src 'none'"
     >
     <script type="application/ld+json">
       {
@@ -48,6 +48,8 @@
           "Card bleed extension",
           "In-browser AI upscaling (Real-ESRGAN)",
           "300-1200 DPI PNG export sized for MPC",
+          "Custom card art upload",
+          "Printable PDF sheets for home printing",
           "MakePlayingCards upload preparation"
         ],
         "offers": {
@@ -96,6 +98,22 @@
     },
     {
       "@type": "Question",
+      "name": "Can I use my own art?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Yes. Select Add your own art for a card that isn't on Scryfall, or Use my own image on a search result to replace its scan. Upload a finished, portrait card image: at least 745 × 1040 px without bleed, or 822 × 1122 px with it. Images stay in your browser and are forgotten when you close or reload the page."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Can I print cards at home?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Yes. Prepare your cards, then select Create PDF under Print at home. Cards are laid out nine to a Letter or A4 sheet at their real 63 × 88 mm size, with a thin bleed and cut guides. Print at 100% or Actual size, not Fit to page. Both faces of a double-faced card are printed side by side."
+      }
+    },
+    {
+      "@type": "Question",
       "name": "How do double-faced cards work?",
       "acceptedAnswer": {
         "@type": "Answer",
@@ -123,8 +141,8 @@
     </script>
     <link rel="icon" href="./favicon.svg?v=3" type="image/svg+xml">
     <script src="./theme.js?v=3"></script>
-    <link rel="stylesheet" href="./styles.css?v=39">
-    <script type="module" src="./app.js?v=114"></script>
+    <link rel="stylesheet" href="./styles.css?v=40">
+    <script type="module" src="./app.js?v=115"></script>
   </head>
   <body>
     <div class="page-shell">
@@ -192,6 +210,10 @@
               <button id="search-button" class="button button-primary" type="button">
                 Search cards
               </button>
+              <button id="custom-art-button" class="button button-secondary" type="button">
+                Add your own art
+              </button>
+              <input id="custom-art-file" type="file" accept="image/png,image/jpeg,image/webp,image/avif" multiple hidden>
               <details class="tips">
                 <summary>Search tips</summary>
                 <p>
@@ -199,13 +221,30 @@
                   MTGO or any deck site, or drop a <code>.txt</code> file on
                   this panel. Plain rows like <code>4 Lightning Bolt</code> use
                   Scryfall's default printing; add a set code and collector
-                  number (<code>1 Sol Ring (CMM) 395</code>) to pick an exact
+                  number (<code>1 Sol Ring (CMM) 410</code>) to pick an exact
                   one. Copies are collapsed to one file, and maybeboard cards
                   are left out.
                 </p>
                 <p>
                   Scryfall syntax such as <code>Lightning Bolt s:m10</code> works
                   too, and a broader search uses its first match.
+                </p>
+              </details>
+              <details class="tips">
+                <summary>Custom art sizes</summary>
+                <p>
+                  Upload finished, portrait card images as PNG, JPG, WebP or
+                  AVIF. Use at least <b>745 × 1040 px</b> for the card alone
+                  (63 × 88 mm), and bleed is added for you, or
+                  <b>822 × 1122 px</b> if the image already has MPC's bleed.
+                  Double those sizes print sharper. Other shapes are cropped to
+                  fit, never stretched.
+                </p>
+                <p>
+                  You can also drop images on this panel, or select
+                  <b>Use my own image</b> on a card to replace its scan. Images
+                  stay in your browser and are forgotten when you close or
+                  reload the page.
                 </p>
               </details>
             </div>
@@ -371,6 +410,36 @@
             </div>
           </div>
 
+          <div class="toolbar home-print" role="group" aria-labelledby="home-print-heading">
+            <div class="home-print-intro">
+              <h3 id="home-print-heading">Print at home</h3>
+              <p id="pdf-summary" class="field-hint"></p>
+            </div>
+            <div class="toolbar-group home-print-options">
+              <label class="home-print-field" for="pdf-paper">
+                <span>Paper</span>
+                <select id="pdf-paper" class="select">
+                  <option value="letter">US Letter</option>
+                  <option value="a4">A4</option>
+                </select>
+              </label>
+              <label class="home-print-field" for="pdf-bleed">
+                <span>Bleed</span>
+                <select id="pdf-bleed" class="select">
+                  <option value="0">None</option>
+                  <option value="0.5">0.5 mm</option>
+                  <option value="1">1 mm</option>
+                  <option value="1.5">1.5 mm</option>
+                </select>
+              </label>
+              <label class="switch" for="pdf-guides">
+                <span>Cut guides</span>
+                <input id="pdf-guides" type="checkbox" role="switch" checked>
+              </label>
+              <button id="pdf-button" class="button button-primary" type="button" disabled>Create PDF</button>
+            </div>
+          </div>
+
           <div id="prepared-results" class="results-grid"></div>
         </section>
 
@@ -471,6 +540,14 @@
             <details class="faq-item">
               <summary>Why is preparing slow, or slower on my computer?</summary>
               <p>AI upscaling runs on your graphics card through WebGPU when the browser offers it, and on the processor otherwise, which is much slower. The first AI run also downloads the upscaling model (about 36 MB). After a batch finishes, the summary above <b>Prepare print files</b> estimates how long the next one will take on your device.</p>
+            </details>
+            <details class="faq-item">
+              <summary>Can I use my own art?</summary>
+              <p>Yes. Select <b>Add your own art</b> for a card that isn't on Scryfall, or <b>Use my own image</b> on a search result to replace its scan. Upload a finished, portrait card image: at least 745 × 1040 px without bleed, or 822 × 1122 px with it. Images stay in your browser and are forgotten when you close or reload the page.</p>
+            </details>
+            <details class="faq-item">
+              <summary>Can I print cards at home?</summary>
+              <p>Yes. Prepare your cards, then select <b>Create PDF</b> under <b>Print at home</b>. Cards are laid out nine to a Letter or A4 sheet at their real 63 × 88 mm size, with a thin bleed and cut guides. Print at 100% or <b>Actual size</b>, not Fit to page. Both faces of a double-faced card are printed side by side.</p>
             </details>
             <details class="faq-item">
               <summary>How do double-faced cards work?</summary>

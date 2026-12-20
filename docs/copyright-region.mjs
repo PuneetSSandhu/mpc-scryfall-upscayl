@@ -1,4 +1,4 @@
-import { cardAreaInTemplate } from "./print-geometry.mjs?v=3";
+import { cardAreaInTemplate } from "./print-geometry.mjs?v=4";
 
 // Where each card frame prints its copyright notice, in pixels of a
 // 745 × 1040 Scryfall PNG. The boxes were measured on sample scans and are

@@ -6,11 +6,18 @@ import {
   medianColor,
 } from "./mirrored-bottom-border.mjs?v=10";
 import { detectBottomCurve } from "./bottom-curve-detector.mjs?v=5";
-import { bleedPadding, DEFAULT_OUTPUT_DPI, outputSize } from "./print-geometry.mjs?v=3";
+import {
+  bleedPadding,
+  cardAreaInTemplate,
+  DEFAULT_OUTPUT_DPI,
+  OUTPUT_DPI_OPTIONS,
+  outputSize,
+} from "./print-geometry.mjs?v=4";
+import { customCrop, shouldUseAi } from "./custom-art.mjs?v=1";
 import { AI_UPSCALERS, aiUpscale, DEFAULT_UPSCALER } from "./ai-upscaler.mjs?v=1";
 import { resampleArea } from "./resample.mjs?v=1";
 import { setPngDpi } from "./png-dpi.mjs?v=1";
-import { copyrightRegion } from "./copyright-region.mjs?v=2";
+import { copyrightRegion } from "./copyright-region.mjs?v=3";
 import { fillTexturedLine, texturedLineMargin } from "./textured-line-fill.mjs?v=1";
 import { fillSolidRegion } from "./solid-region-fill.mjs?v=1";
 import {
@@ -358,6 +365,22 @@ async function finishPrintImage(canvas, card, maskInfo, options, baseBlob = null
   };
 }
 
+// The card-shaped (or, with bleed included, template-shaped) middle of an
+// uploaded picture, no larger than the biggest print size needs.
+function cropCustomImage(bitmap, { bleedIncluded }) {
+  const crop = customCrop(bitmap.width, bitmap.height, bleedIncluded);
+  const scale = Math.min(1, outputSize(Math.max(...OUTPUT_DPI_OPTIONS)).width / crop.width);
+  const canvas = createCanvas(Math.round(crop.width * scale), Math.round(crop.height * scale));
+  const context = canvas.getContext("2d", { willReadFrequently: true });
+  context.imageSmoothingQuality = "high";
+  context.drawImage(
+    bitmap,
+    crop.x, crop.y, crop.width, crop.height,
+    0, 0, canvas.width, canvas.height,
+  );
+  return canvas;
+}
+
 // Builds one MPC print file in two stages:
 // 1. rectangular corners, bleed sized to MPC's template, then either
 //    Real-ESRGAN super-resolution (4x, area-averaged down to the exact print
@@ -391,6 +414,9 @@ export async function prepareCardImage(
     response = await fetch(imageUrl, { mode: "cors", signal });
   } catch (error) {
     if (error.name === "AbortError") throw error;
+    if (card.custom_image) {
+      throw new Error("Couldn't read your image. Add the file again.");
+    }
     throw new Error(
       "Couldn't download the card scan from Scryfall. Its image server may be down " +
         "or busy, or your connection may have dropped. Try again in a few minutes.",
@@ -406,40 +432,56 @@ export async function prepareCardImage(
   let padded;
   let maskInfo;
   try {
-    const sourceCanvas = createCanvas(bitmap.width, bitmap.height);
+    const custom = card.custom_image;
+    const sourceCanvas = custom
+      ? cropCustomImage(bitmap, custom)
+      : createCanvas(bitmap.width, bitmap.height);
     const sourceContext = sourceCanvas.getContext("2d", { willReadFrequently: true });
-    sourceContext.drawImage(bitmap, 0, 0);
-    const original = sourceContext.getImageData(0, 0, bitmap.width, bitmap.height);
-    const bleedPlan = planBleed(card, original);
-    const { solidColor, mirrored: isMirrored, flattened } = bleedPlan;
-    const paddingColor = solidColor || borderColor(original);
-    const pad = bleedPadding(flattened.width, flattened.height);
-    padded = isMirrored
-      ? mirrorPad(flattened, pad)
-      : standardPad(flattened, pad, paddingColor);
-    const scanBox = { x: 0, y: 0, width: bitmap.width, height: bitmap.height };
-    // Everything stage 2 needs, as plain data so it can be cached and posted.
-    maskInfo = {
-      mirrored: isMirrored,
-      curveDetected: bleedPlan.curveDetected,
-      // Whether the copyright line can be filled (on a plain border or a
-      // textured frame bar), checked once on the scan so the per-card option
-      // is only offered where it works.
-      copyrightFillable: fillCanvasRegion(
-        sourceContext,
-        copyrightBox(card, scanBox),
-        scanBox,
-        { write: false },
-      ),
-      card: {
-        x: pad.x / padded.width,
-        y: pad.y / padded.height,
-        width: flattened.width / padded.width,
-        height: flattened.height / padded.height,
-      },
-    };
-    sourceCanvas.width = 0;
-    sourceCanvas.height = 0;
+    if (!custom) sourceContext.drawImage(bitmap, 0, 0);
+    if (custom?.bleedIncluded) {
+      // Already the template's shape: nothing to extend.
+      padded = sourceCanvas;
+      maskInfo = {
+        mirrored: false,
+        curveDetected: false,
+        copyrightFillable: false,
+        card: cardAreaInTemplate(),
+      };
+    } else {
+      const original = sourceContext.getImageData(0, 0, sourceCanvas.width, sourceCanvas.height);
+      const bleedPlan = planBleed(card, original);
+      const { solidColor, mirrored: isMirrored, flattened } = bleedPlan;
+      const paddingColor = solidColor || borderColor(original);
+      const pad = bleedPadding(flattened.width, flattened.height);
+      padded = isMirrored
+        ? mirrorPad(flattened, pad)
+        : standardPad(flattened, pad, paddingColor);
+      const scanBox = { x: 0, y: 0, width: original.width, height: original.height };
+      // Everything stage 2 needs, as plain data so it can be cached and posted.
+      maskInfo = {
+        mirrored: isMirrored,
+        // Dark art along the bottom of an upload is not a printed border, so
+        // there the fill is only drawn when asked for.
+        curveDetected: !custom && bleedPlan.curveDetected,
+        // Whether the copyright line can be filled (on a plain border or a
+        // textured frame bar), checked once on the scan so the per-card option
+        // is only offered where it works.
+        copyrightFillable: !custom && fillCanvasRegion(
+          sourceContext,
+          copyrightBox(card, scanBox),
+          scanBox,
+          { write: false },
+        ),
+        card: {
+          x: pad.x / padded.width,
+          y: pad.y / padded.height,
+          width: flattened.width / padded.width,
+          height: flattened.height / padded.height,
+        },
+      };
+      sourceCanvas.width = 0;
+      sourceCanvas.height = 0;
+    }
   } finally {
     bitmap.close();
   }
@@ -447,7 +489,10 @@ export async function prepareCardImage(
 
   let output;
   let backend = null;
-  if (upscaler === RESIZE_ONLY) {
+  // A large upload already has the detail the AI would invent.
+  const aiSkipped = upscaler !== RESIZE_ONLY && Boolean(card.custom_image) &&
+    !shouldUseAi(padded.width, target.width);
+  if (upscaler === RESIZE_ONLY || aiSkipped) {
     onProgress?.({ phase: "finishing", backend });
     output = resizeCanvas(padded, target.width, target.height);
   } else {
@@ -484,6 +529,7 @@ export async function prepareCardImage(
     dpi,
     upscaler,
     backend,
+    aiSkipped,
   };
 }
 

@@ -5,9 +5,9 @@ import {
   planBleed,
   prepareCardImage,
   RESIZE_ONLY,
-} from "./image-processing.js?v=69";
+} from "./image-processing.js?v=70";
 import { AI_UPSCALERS, DEFAULT_UPSCALER } from "./ai-upscaler.mjs?v=1";
-import { planWorkerCount } from "./parallelism.mjs?v=1";
+import { planWorkerCount } from "./parallelism.mjs?v=2";
 import { WorkerPool } from "./worker-pool.mjs?v=1";
 import { createZip } from "./zip-writer.mjs?v=1";
 import {
@@ -15,7 +15,7 @@ import {
   MPC_MINIMUM_DPI,
   OUTPUT_DPI_OPTIONS,
   outputSize,
-} from "./print-geometry.mjs?v=3";
+} from "./print-geometry.mjs?v=4";
 import {
   isSecretLairCard,
   isExtendedArtCard,
@@ -29,7 +29,7 @@ import {
   makePrintingQuery,
   parseDeckText,
   sanitizeSearchText,
-} from "./deck-import.mjs?v=9";
+} from "./deck-import.mjs?v=10";
 import {
   fetchNameSuggestions,
   fetchScryfallCard,
@@ -44,6 +44,26 @@ import {
   measuredQuality,
   scanQuality,
 } from "./image-quality.mjs?v=9";
+import {
+  CUSTOM_IMAGE_TYPES,
+  cardNameFromFile,
+  customImageDpi,
+  customImageNotes,
+  customImageProblem,
+  guessBleedIncluded,
+  hasCustomImage,
+  isImageFile,
+  makeCustomCard,
+  pipelineCard,
+  withCustomFace,
+} from "./custom-art.mjs?v=1";
+import {
+  buildPdf,
+  DEFAULT_HOME_BLEED_MM,
+  HOME_BLEED_OPTIONS_MM,
+  homePrintCrop,
+  PAPER_SIZES,
+} from "./home-print-pdf.mjs?v=1";
 import { analyzeScan, grainScore, rateScan } from "./scan-analysis.mjs?v=5";
 
 const STORAGE_KEY = "mpc-scryfall-library-searches-v1";
@@ -69,6 +89,12 @@ const SAMPLE_DECK = [
 const prepareButton = document.querySelector("#prepare-button");
 const prepareSummary = document.querySelector("#prepare-summary");
 const sortSelect = document.querySelector("#card-sort");
+const COPIES_KEY = "mpc-card-copies-v1";
+const HOME_PRINT_KEY = "mpc-home-print-v1";
+const MAX_COPIES = 99;
+// Home printers gain nothing beyond this, and the PDF stays a sensible size.
+const PDF_MAX_DPI = 600;
+const PDF_JPEG_QUALITY = 0.93;
 const SORT_KEY = "mpc-card-sort-v1";
 const PREPARE_PACE_KEY = "mpc-prepare-pace-v1";
 const stampRemovalToggle = document.querySelector("#remove-security-stamps");
@@ -81,6 +107,13 @@ const upscalerSelect = document.querySelector("#upscaler-select");
 const outputDpiSelect = document.querySelector("#output-dpi-select");
 const importInput = document.querySelector("#import-file");
 const exportButton = document.querySelector("#export-button");
+const customArtInput = document.querySelector("#custom-art-file");
+const customArtButton = document.querySelector("#custom-art-button");
+const pdfPaperSelect = document.querySelector("#pdf-paper");
+const pdfBleedSelect = document.querySelector("#pdf-bleed");
+const pdfGuidesToggle = document.querySelector("#pdf-guides");
+const pdfButton = document.querySelector("#pdf-button");
+const pdfSummary = document.querySelector("#pdf-summary");
 const results = document.querySelector("#results");
 const status = document.querySelector("#status");
 const searchProgress = document.querySelector("#search-progress");
@@ -121,6 +154,7 @@ function updateSelectionControls() {
   downloadAllButton.disabled =
     total === 0 || activeController !== null || downloadsInProgress;
   downloadSelectedButton.disabled = count === 0 || downloadsInProgress;
+  updatePdfSummary();
   for (const button of preparedResults.querySelectorAll(".card-option-toggle")) {
     button.disabled = activeController !== null;
   }
@@ -172,6 +206,10 @@ function updateQueryCount() {
   exportButton.disabled = count === 0 || activeController !== null;
   queryInput.disabled = activeController !== null;
   importInput.disabled = activeController !== null;
+  customArtButton.disabled = activeController !== null;
+  for (const control of results.querySelectorAll(".custom-art-control, .copies-input")) {
+    control.disabled = activeController !== null;
+  }
   results.classList.toggle("is-busy", activeController !== null);
   for (const select of results.querySelectorAll(".printing-select")) {
     select.disabled = activeController !== null;
@@ -395,9 +433,11 @@ function loadOutputSettings() {
   outputDpiSelect.value = String(dpi);
 }
 
-function describeOutput({ upscaler, dpi, backend }) {
+function describeOutput({ upscaler, dpi, backend, aiSkipped }) {
   const { width, height } = outputSize(dpi);
-  const method = upscaler === RESIZE_ONLY
+  const method = aiSkipped
+    ? "Your image, resized (detailed enough without AI)"
+    : upscaler === RESIZE_ONLY
     ? "Standard resize (no AI)"
     // At MPC's minimum the output is Scryfall's own resolution, so the AI pass
     // sharpens the card without enlarging it.
@@ -437,6 +477,13 @@ function appendText(parent, tagName, className, text) {
   element.textContent = text;
   parent.append(element);
   return element;
+}
+
+// The line under a card's name.
+function cardSubtitle(card) {
+  if (card.custom) return card.set_name;
+  const printing = `${card.set_name || card.set?.toUpperCase() || "Unknown set"} · ${card.collector_number || "—"}`;
+  return hasCustomImage(card) ? `${printing} · your art` : printing;
 }
 
 function formatPrinting(card) {
@@ -505,7 +552,8 @@ function applyPrintingSelection(card, query, article, select) {
 
   lines[lineIndex] = newQuery;
   queryInput.value = lines.join("\n");
-  foundCards[resultIndex] = { card, query: newQuery };
+  foundCards[resultIndex] = { ...foundCards[resultIndex], card, query: newQuery };
+  saveCopies(newQuery, foundCards[resultIndex].copies);
   saveSearches();
   cachedSearchKey = JSON.stringify(getQueries());
   removePreparedPrinting(article.dataset.cardId);
@@ -668,7 +716,7 @@ function redoRemoval() {
   }
   undoStack.push(entry);
   setHistoryStatus(
-    `Removed ${entry.card.name || entry.query} from the search list.`,
+    `Removed ${entry.card.name || entry.query} from your cards.`,
     "Undo",
     undoRemoval,
   );
@@ -684,7 +732,7 @@ function removeCardResult(card, query, article) {
   undoStack.push(entry);
   redoStack.length = 0;
   setHistoryStatus(
-    `Removed ${card.name || query} from the search list.`,
+    `Removed ${card.name || query} from your cards.`,
     "Undo",
     undoRemoval,
   );
@@ -1168,7 +1216,8 @@ async function analyzeCardCached(card) {
 // Checks a card's image in the background, one card at a time so a long
 // list does not hold up the page, then updates its badge and switch button.
 function checkScanQuality(card, article, badge) {
-  if (isUnusableImage(card)) return;
+  // Grain ratings are about Scryfall's scans; uploads get their own notes.
+  if (isUnusableImage(card) || hasCustomImage(card)) return;
   // The card may not be on the page yet (it is built before being
   // inserted), so a cached result is applied to it directly.
   const apply = (analysis) => {
@@ -1200,6 +1249,392 @@ function checkScanQuality(card, article, badge) {
       showScanQuality(badge, scanQuality(card));
     }
   });
+}
+
+// ---------- Custom art ----------
+
+// Scryfall card id -> the same card with the user's picture, so searching
+// again keeps the replacement. Lasts for this visit, like the uploads.
+const artOverrides = new Map();
+
+async function readCustomImage(file) {
+  if (!isImageFile(file)) throw new Error("it is not an image");
+  let bitmap;
+  try {
+    bitmap = await createImageBitmap(file);
+  } catch {
+    throw new Error("this browser can't open it; save it as PNG or JPG");
+  }
+  const { width, height } = bitmap;
+  bitmap.close();
+  const problem = customImageProblem(width, height);
+  if (problem) throw new Error(problem);
+  return {
+    url: URL.createObjectURL(file),
+    width,
+    height,
+    bleedIncluded: guessBleedIncluded(width, height),
+  };
+}
+
+// Adds each file as a card of its own, named after the file.
+async function addCustomCards(files) {
+  if (activeController) return;
+  const failures = [];
+  let added = 0;
+  setStatus(`Adding ${files.length} ${files.length === 1 ? "image" : "images"}…`);
+  for (const file of files) {
+    try {
+      const image = await readCustomImage(file);
+      const card = makeCustomCard(crypto.randomUUID(), cardNameFromFile(file.name), image);
+      foundCards.push({ card, query: card.id, copies: 1 });
+      results.querySelector(".empty-state")?.remove();
+      results.append(makeCardResult(card, card.id));
+      added += 1;
+    } catch (error) {
+      failures.push(`${file.name}: ${error.message}.`);
+    }
+  }
+  sortResults();
+  updateQueryCount();
+  const message = `Added ${added} of your own ${added === 1 ? "card" : "cards"}.`;
+  if (failures.length === 0) {
+    setStatus(`${message} Check the bleed setting on each, then prepare print files.`, "success");
+  } else {
+    setStatus(`${added ? `${message} ` : ""}Could not use ${failures.join(" ")}`, "error");
+  }
+}
+
+// Shows `card` in place of another version of the same search result. The
+// prepared image of the old version no longer matches, so it goes.
+function swapCardResult(oldCard, card) {
+  const entry = foundCards.find((result) => result.card.id === oldCard.id);
+  const article = results.querySelector(`.card-result[data-card-id="${CSS.escape(oldCard.id)}"]`);
+  if (!entry || !article) return;
+  entry.card = card;
+  if (card.original) artOverrides.set(card.original.id, card);
+  else if (oldCard.original) artOverrides.delete(oldCard.original.id);
+  removePreparedPrinting(oldCard.id);
+  article.replaceWith(makeCardResult(card, entry.query));
+  updateQueryCount();
+  sortResults();
+}
+
+// Bleed choice and warnings under an uploaded picture.
+function makeCustomImageControls(card, faceIndex) {
+  const face = cardFaces(card)[faceIndex].face;
+  const image = face.custom_image;
+  const box = document.createElement("div");
+  box.className = "custom-image";
+  appendText(
+    box,
+    "p",
+    "custom-image-size",
+    `${image.width} × ${image.height} px · ${customImageDpi(image)} DPI`,
+  );
+  for (const note of customImageNotes(image)) appendText(box, "p", "custom-image-warning", note);
+  const select = document.createElement("select");
+  select.className = "printing-select custom-art-control";
+  select.setAttribute("aria-label", `Bleed in your image for ${face.name || card.name}`);
+  for (const [value, label] of [
+    ["add", "Card only: add bleed"],
+    ["included", "Bleed already included"],
+  ]) {
+    const option = appendText(select, "option", "", label);
+    option.value = value;
+  }
+  select.value = image.bleedIncluded ? "included" : "add";
+  select.disabled = activeController !== null;
+  select.addEventListener("change", () => {
+    if (activeController) return;
+    const updated = { ...image, bleedIncluded: select.value === "included" };
+    const id = crypto.randomUUID();
+    swapCardResult(card, card.custom
+      ? makeCustomCard(id, card.name, updated)
+      : withCustomFace(card, faceIndex, id, updated));
+  });
+  box.append(select);
+  return box;
+}
+
+function makeReplaceArtButton(card, faceIndex) {
+  const face = cardFaces(card)[faceIndex].face;
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "button button-ghost button-sm button-block custom-art-control";
+  button.textContent = face.custom_image ? "Choose a different image" : "Use my own image";
+  button.setAttribute("aria-label", `${button.textContent} for ${face.name || card.name}`);
+  button.disabled = activeController !== null;
+  button.addEventListener("click", () => {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = CUSTOM_IMAGE_TYPES.join(",");
+    input.addEventListener("change", async () => {
+      const [file] = input.files;
+      if (!file) return;
+      try {
+        const image = await readCustomImage(file);
+        if (activeController) return;
+        swapCardResult(card, withCustomFace(card, faceIndex, crypto.randomUUID(), image));
+        setStatus(`${face.name || card.name} now uses ${file.name}.`, "success");
+      } catch (error) {
+        setStatus(`Could not use ${file.name}: ${error.message}.`, "error");
+      }
+    });
+    input.click();
+  });
+  return button;
+}
+
+function makeRestoreScanButton(card) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "button button-ghost button-sm custom-art-control restore-scan";
+  button.textContent = "Back to the Scryfall scan";
+  button.disabled = activeController !== null;
+  button.addEventListener("click", () => {
+    if (activeController) return;
+    swapCardResult(card, card.original);
+    setStatus(`${card.name} uses its Scryfall scan again.`, "success");
+  });
+  return button;
+}
+
+// Uploads are not part of the search list, so a new list leaves them alone.
+function keepOnlyUploads() {
+  foundCards = foundCards.filter(({ card }) => card.custom);
+  const ids = new Set(foundCards.map(({ card }) => card.id));
+  for (const item of [...results.children]) {
+    if (!ids.has(item.dataset.cardId)) item.remove();
+  }
+}
+
+// ---------- Copies ----------
+// How many of each card to print at home, by search line. MPC sets quantities
+// on its own site, so its files are never repeated.
+
+const savedCopies = new Map(
+  (() => {
+    try {
+      return JSON.parse(localStorage.getItem(COPIES_KEY) || "[]");
+    } catch {
+      return [];
+    }
+  })(),
+);
+
+const clampCopies = (value) => Math.min(MAX_COPIES, Math.max(1, Math.round(Number(value)) || 1));
+
+function storeCopies() {
+  try {
+    localStorage.setItem(COPIES_KEY, JSON.stringify([...savedCopies]));
+  } catch {
+    // The counts still apply for this visit.
+  }
+}
+
+function copiesForQuery(query) {
+  return clampCopies(savedCopies.get(query.toLocaleLowerCase()) ?? 1);
+}
+
+function saveCopies(query, copies) {
+  savedCopies.set(query.toLocaleLowerCase(), clampCopies(copies));
+  storeCopies();
+}
+
+function rememberDeckCopies(cards) {
+  for (const { query, quantity } of cards) {
+    savedCopies.set(query.toLocaleLowerCase(), clampCopies(quantity));
+  }
+  storeCopies();
+}
+
+function pruneCopies(queries) {
+  const current = new Set(queries.map((query) => query.toLocaleLowerCase()));
+  for (const query of savedCopies.keys()) {
+    if (!current.has(query)) savedCopies.delete(query);
+  }
+  storeCopies();
+}
+
+function setEntryCopies(entry, copies) {
+  entry.copies = clampCopies(copies);
+  const input = results.querySelector(
+    `.card-result[data-card-id="${CSS.escape(entry.card.id)}"] .copies-input`,
+  );
+  if (input) input.value = String(entry.copies);
+  updatePdfSummary();
+}
+
+// Another search line found a card already in the results: its copies are
+// added to that card's, once however often the list is searched.
+function mergeEntryCopies(entry, query) {
+  entry.mergedQueries ??= new Set();
+  if (entry.mergedQueries.has(query)) return;
+  entry.mergedQueries.add(query);
+  setEntryCopies(entry, entry.copies + copiesForQuery(query));
+}
+
+function makeCopiesControl(card) {
+  const label = document.createElement("label");
+  label.className = "copies-control";
+  appendText(label, "span", "", "Copies to print at home");
+  const input = document.createElement("input");
+  input.type = "number";
+  input.className = "copies-input";
+  input.min = "1";
+  input.max = String(MAX_COPIES);
+  input.inputMode = "numeric";
+  input.value = String(foundCards.find((result) => result.card.id === card.id)?.copies ?? 1);
+  input.disabled = activeController !== null;
+  input.addEventListener("change", () => {
+    const entry = foundCards.find((result) => result.card.id === card.id);
+    if (!entry) return;
+    setEntryCopies(entry, input.value);
+    if (entry.card.custom) return;
+    // Merged lines keep their own counts, which are added again next search.
+    const merged = [...(entry.mergedQueries || [])]
+      .reduce((sum, query) => sum + copiesForQuery(query), 0);
+    saveCopies(entry.query, entry.copies - merged);
+  });
+  label.append(input);
+  return label;
+}
+
+// ---------- Printing at home ----------
+
+function getHomePrintOptions() {
+  const bleed = Number(pdfBleedSelect.value);
+  return {
+    paper: PAPER_SIZES[pdfPaperSelect.value] ? pdfPaperSelect.value : "letter",
+    bleedMm: HOME_BLEED_OPTIONS_MM.includes(bleed) ? bleed : DEFAULT_HOME_BLEED_MM,
+    guides: pdfGuidesToggle.checked,
+  };
+}
+
+function saveHomePrintSettings() {
+  try {
+    localStorage.setItem(HOME_PRINT_KEY, JSON.stringify(getHomePrintOptions()));
+  } catch {
+    // The choices still apply for this visit.
+  }
+}
+
+function loadHomePrintSettings() {
+  let saved = null;
+  try {
+    saved = JSON.parse(localStorage.getItem(HOME_PRINT_KEY) || "null");
+  } catch {
+    // The defaults apply.
+  }
+  // Letter is used in North America and a few other places; A4 elsewhere.
+  const usesLetter = /-(?:US|CA|MX|PH|CO|CL)$/i.test(navigator.language || "");
+  pdfPaperSelect.value = PAPER_SIZES[saved?.paper] ? saved.paper : usesLetter ? "letter" : "a4";
+  pdfBleedSelect.value = String(
+    HOME_BLEED_OPTIONS_MM.includes(saved?.bleedMm) ? saved.bleedMm : DEFAULT_HOME_BLEED_MM,
+  );
+  pdfGuidesToggle.checked = saved?.guides !== false;
+}
+
+// The prepared faces to print, in the order shown: the selected ones, or all
+// when none is selected. Each comes with its card's number of copies.
+function homePrintFaces() {
+  const copies = new Map(foundCards.map((entry) => [entry.card.id, entry.copies]));
+  return [...preparedResults.querySelectorAll(".card-result")]
+    .map((article) => ({
+      url: article.querySelector("a[download]")?.href,
+      name: article.querySelector("h3")?.textContent || "card",
+      copies: copies.get(article.dataset.preparedCardId) ?? 1,
+    }))
+    .filter(({ url }) => url && (selectedOutputs.size === 0 || selectedOutputs.has(url)));
+}
+
+function updatePdfSummary() {
+  const faces = homePrintFaces();
+  pdfButton.disabled = faces.length === 0 || activeController !== null || downloadsInProgress;
+  pdfButton.textContent = selectedOutputs.size > 0 ? "Create PDF of selected" : "Create PDF";
+  const total = faces.reduce((sum, { copies }) => sum + copies, 0);
+  const sheets = Math.ceil(total / 9);
+  const preparedIds = new Set(
+    [...preparedResults.querySelectorAll(".card-result")].map((item) => item.dataset.preparedCardId),
+  );
+  const missing = foundCards.filter(({ card }) => !preparedIds.has(card.id)).length;
+  pdfSummary.textContent =
+    `${total} ${total === 1 ? "card" : "cards"} on ${sheets} ${sheets === 1 ? "sheet" : "sheets"}.` +
+    (missing && selectedOutputs.size === 0 && activeController === null
+      ? ` ${missing} more ${missing === 1 ? "card isn't" : "cards aren't"} prepared yet, so won't be in the PDF.`
+      : "");
+}
+
+// Cuts a prepared MPC image down to the card plus the thin home-print bleed.
+async function homePrintImage(blob, bleedMm) {
+  const bitmap = await createImageBitmap(blob);
+  try {
+    const crop = homePrintCrop(bitmap.width, bitmap.height, bleedMm);
+    const scale = Math.min(1, outputSize(PDF_MAX_DPI).width / bitmap.width);
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(crop.width * scale);
+    canvas.height = Math.round(crop.height * scale);
+    const context = canvas.getContext("2d");
+    // JPEG has no transparency; see-through art prints on white paper.
+    context.fillStyle = "#fff";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.imageSmoothingQuality = "high";
+    context.drawImage(
+      bitmap,
+      crop.x, crop.y, crop.width, crop.height,
+      0, 0, canvas.width, canvas.height,
+    );
+    const jpeg = await new Promise((resolve) => {
+      canvas.toBlob(resolve, "image/jpeg", PDF_JPEG_QUALITY);
+    });
+    if (!jpeg) throw new Error("the browser could not encode an image");
+    const image = { jpeg, width: canvas.width, height: canvas.height };
+    canvas.width = 0;
+    canvas.height = 0;
+    return image;
+  } finally {
+    bitmap.close();
+  }
+}
+
+async function createHomePrintPdf() {
+  const faces = homePrintFaces();
+  if (activeController || downloadsInProgress || faces.length === 0) return;
+  const { paper, bleedMm, guides } = getHomePrintOptions();
+  downloadsInProgress = true;
+  updateSelectionControls();
+  try {
+    const images = [];
+    const order = [];
+    for (const [index, { url, name, copies }] of faces.entries()) {
+      preparedStatus.textContent = `Adding card ${index + 1} of ${faces.length} to the PDF…`;
+      const blob = outputBlobs.get(url);
+      if (!blob) throw new Error(`${name} is no longer available. Prepare it again.`);
+      images.push(await homePrintImage(blob, bleedMm));
+      for (let copy = 0; copy < copies; copy += 1) order.push(index);
+    }
+    const { blob, pageCount } = buildPdf({
+      images,
+      order,
+      paper: PAPER_SIZES[paper],
+      bleedMm,
+      guides,
+    });
+    const fileName = `proxy-sheets-${paper}-${archiveDate()}.pdf`;
+    const url = URL.createObjectURL(blob);
+    startDownload(url, fileName);
+    window.setTimeout(() => URL.revokeObjectURL(url), ZIP_URL_LIFETIME_MS);
+    preparedStatus.textContent =
+      `Downloading ${fileName} (${order.length} ${order.length === 1 ? "card" : "cards"}, ` +
+      `${pageCount} ${pageCount === 1 ? "sheet" : "sheets"}, ${formatBytes(blob.size)}). ` +
+      "Print it at 100% or “Actual size”.";
+  } catch (error) {
+    preparedStatus.textContent = `Could not create the PDF: ${error.message}`;
+  } finally {
+    downloadsInProgress = false;
+    updateSelectionControls();
+  }
 }
 
 // Opens a Scryfall PNG for viewing in a new tab instead of downloading it:
@@ -1236,16 +1671,16 @@ function makeCardResult(card, query, note = "") {
     header,
     "p",
     "",
-    `${card.set_name || card.set?.toUpperCase() || "Unknown set"} · ${card.collector_number || "—"}`,
+    cardSubtitle(card),
   );
   const badge = appendText(header, "span", "scan-badge", "");
-  showScanQuality(badge, scanQuality(card));
+  showScanQuality(badge, hasCustomImage(card) ? { quiet: true, level: "none", label: "", hint: "" } : scanQuality(card));
   header.append(
     makeRemoveButton(card, card.name || query, () => ({ query, article })),
   );
   article.append(header);
   if (note) appendText(article, "p", "card-result-note", note);
-  article.append(makePrintingSelector(card, query, article));
+  if (!hasCustomImage(card)) article.append(makePrintingSelector(card, query, article));
 
   const faces = cardFaces(card);
   if (faces.length > 1) article.classList.add("card-result--double-face");
@@ -1266,10 +1701,11 @@ function makeCardResult(card, query, note = "") {
     imageLink.className = "card-image-link";
     // Scryfall serves its PNGs as downloads; its large JPG opens in the
     // browser, so it backs middle-clicks and "open in new tab".
+    const custom = face.custom_image;
     imageLink.href = face.image_uris.large || imageUrl;
     imageLink.target = "_blank";
     imageLink.rel = "noopener noreferrer";
-    if (face.image_uris.png) {
+    if (face.image_uris.png && !custom) {
       imageLink.addEventListener("click", (event) => {
         if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
         event.preventDefault();
@@ -1280,20 +1716,28 @@ function makeCardResult(card, query, note = "") {
 
     const image = document.createElement("img");
     image.className = "card-image";
+    if (custom) image.classList.add("card-image--custom");
     image.src = imageUrl;
-    image.alt = `Unaltered Scryfall scan of ${face.name || card.name}`;
+    image.alt = custom
+      ? `Your image for ${face.name || card.name}`
+      : `Unaltered Scryfall scan of ${face.name || card.name}`;
     image.loading = "lazy";
     image.decoding = "async";
     image.addEventListener("error", () => {
       const fallback = document.createElement("span");
       fallback.className = "image-unavailable";
-      fallback.textContent = "Original image unavailable. Open Scryfall for details.";
+      fallback.textContent = custom
+        ? "Your image could not be shown. Add the file again."
+        : "Original image unavailable. Open Scryfall for details.";
       image.replaceWith(fallback);
     }, { once: true });
     imageLink.append(image);
     facePanel.append(imageLink);
+    if (custom) facePanel.append(makeCustomImageControls(card, faceIndex));
+    if (!card.custom) facePanel.append(makeReplaceArtButton(card, faceIndex));
     article.append(facePanel);
   }
+  if (card.original) article.append(makeRestoreScanButton(card));
 
   checkScanQuality(card, article, badge);
 
@@ -1305,6 +1749,9 @@ function makeCardResult(card, query, note = "") {
     });
     article.append(flipButton);
   }
+
+  article.append(makeCopiesControl(card));
+  if (card.custom) return article;
 
   const footer = document.createElement("footer");
   footer.className = "card-result-footer";
@@ -1405,7 +1852,8 @@ async function useSuggestedName(query, name, item) {
     item.remove();
     setStatus(`${name} is already in your results, so “${query}” was removed.`, "info");
   } else {
-    foundCards.push({ card, query: name });
+    saveCopies(name, copiesForQuery(query));
+    foundCards.push({ card, query: name, copies: copiesForQuery(name) });
     item.replaceWith(makeCardResult(card, name));
     sortResults();
     setStatus(`Replaced “${query}” with ${name}.`, "success");
@@ -1507,10 +1955,10 @@ function safeFileName(value) {
     .trim();
 }
 
-function makeOutputName(card, faceIndex, faceCount, { upscaler, dpi }, extension = "png") {
+function makeOutputName(card, faceIndex, faceCount, { upscaler, dpi, aiSkipped }, extension = "png") {
   const cardName = (card.name || "card").replaceAll("//", "&");
   const facePart = faceCount > 1 ? `#${faceSideName(faceIndex).toLowerCase().replace(" ", "")}` : "";
-  const method = upscaler === RESIZE_ONLY ? "resize" : "ai";
+  const method = upscaler === RESIZE_ONLY || aiSkipped ? "resize" : "ai";
   return safeFileName(
     `${cardName}#${(card.set || "unknown").toUpperCase()}#${card.collector_number || "card"}` +
       `${facePart}#${dpi}dpi-${method}.${extension}`,
@@ -1595,7 +2043,7 @@ function appendPreparedImage(
     header,
     "p",
     "",
-    `${card.set_name || card.set?.toUpperCase() || "Unknown set"} · ${card.collector_number || "—"}`,
+    cardSubtitle(card),
   );
   if (faceCount === 1) {
     header.append(makePreparedRemoveButton(card, () => article));
@@ -1618,9 +2066,9 @@ function appendPreparedImage(
   const image = document.createElement("img");
   image.className = "card-image";
   const artist = face.artist || card.artist;
-  const artistCredit = artist ? `Artist: ${artist}` : "Artist credit unavailable";
+  const artistCredit = face.custom_image ? "Your own art" : artist ? `Artist: ${artist}` : "Artist credit unavailable";
   image.src = url;
-  image.alt = `${output.upscaler === RESIZE_ONLY ? "Resized" : "AI-upscaled"} ` +
+  image.alt = `${output.upscaler === RESIZE_ONLY || output.aiSkipped ? "Resized" : "AI-upscaled"} ` +
     `${output.dpi} DPI print image of ${imageName}; ${artistCredit}`;
   image.loading = "eager";
   image.decoding = "async";
@@ -1663,10 +2111,14 @@ function appendPreparedImage(
   appendText(footer, "span", "artist-credit", artistCredit);
   const options = [];
   if (
-    card.border_color === "borderless" ||
-    card.full_art === true ||
-    isExtendedArtCard(card) ||
-    isSecretLairCard(card)
+    face.custom_image
+      // An upload with a solid edge, or its own bleed, has no mirrored
+      // bottom to fill.
+      ? baseImages.get(baseKey)?.maskInfo.mirrored
+      : card.border_color === "borderless" ||
+        card.full_art === true ||
+        isExtendedArtCard(card) ||
+        isSecretLairCard(card)
   ) {
     options.push(makePreparedOptionToggle(
       "Extend bottom curve",
@@ -1687,7 +2139,7 @@ function appendPreparedImage(
       }),
     ));
   }
-  if (supportsSecurityStampRemoval(card, faceIndex)) {
+  if (supportsSecurityStampRemoval(pipelineCard(card, face), faceIndex)) {
     options.push(makePreparedOptionToggle(
       "Remove security stamp",
       "stamp",
@@ -1892,6 +2344,7 @@ async function reprocessPreparedImage({
       copyrightRemoved,
       copyrightAvailable,
       backend,
+      aiSkipped,
       baseKey,
     } = await prepareFaceImage({
       card,
@@ -1928,7 +2381,7 @@ async function reprocessPreparedImage({
       preparedKey,
       {
         stampOptions,
-        output: { ...output, backend },
+        output: { ...output, backend, aiSkipped },
         curveMode: nextCurveMode,
         curveEnabled,
         stampMode: nextStampMode,
@@ -2136,7 +2589,7 @@ function makePreparedError(label, error) {
 // worker running it.
 const imagePool = new WorkerPool({
   createWorker: () =>
-    new Worker(new URL("./image-worker.js?v=68", import.meta.url), { type: "module" }),
+    new Worker(new URL("./image-worker.js?v=69", import.meta.url), { type: "module" }),
   stallTimeoutMs: WORKER_IDLE_TIMEOUT_MS,
   stallMessage: "Image processing stopped responding. Try again, or choose Standard resize.",
 });
@@ -2172,7 +2625,7 @@ function describePrepareProgress(prefix, progress, output) {
   const { width, height } = outputSize(output.dpi);
   switch (progress.phase) {
     case "downloading":
-      return `${prefix}: downloading the Scryfall scan…`;
+      return `${prefix}: loading the image…`;
     case "loading-model":
       return `${prefix}: loading the AI upscaler (the first use downloads about 36 MB)…`;
     case "upscaling": {
@@ -2248,18 +2701,19 @@ async function prepareFaceImage({
 }) {
   const key = baseImageKey(card, faceIndex, output);
   const base = baseImages.get(key);
+  const imageCard = pipelineCard(card, face);
   if (base) {
-    const result = await applyMasksInBrowser(base, card, signal, options, {
+    const result = await applyMasksInBrowser(base, imageCard, signal, options, {
       onStart: () => {
         onStart?.();
         onProgress?.({ phase: "masking" });
       },
     });
-    return { ...result, backend: base.backend, baseKey: key };
+    return { ...result, backend: base.backend, aiSkipped: base.aiSkipped, baseKey: key };
   }
   const imageUrl = face.image_uris?.png || face.image_uris?.large;
   if (!imageUrl) throw new Error("Scryfall did not provide an original image.");
-  const result = await processImageInBrowser(imageUrl, card, signal, options, {
+  const result = await processImageInBrowser(imageUrl, imageCard, signal, options, {
     onStart,
     onProgress: (progress) => {
       if (progress.backend) aiBackend = progress.backend;
@@ -2270,6 +2724,7 @@ async function prepareFaceImage({
     blob: result.baseBlob,
     maskInfo: result.maskInfo,
     backend: result.backend,
+    aiSkipped: result.aiSkipped,
   });
   return { ...result, baseKey: key };
 }
@@ -2317,7 +2772,7 @@ function describePlaceholderProgress(progress) {
     case "starting":
       return "Starting…";
     case "downloading":
-      return "Downloading scan…";
+      return "Loading image…";
     case "loading-model":
       return "Loading AI model…";
     case "upscaling": {
@@ -2351,7 +2806,7 @@ function makePreparePlaceholder({ card, query, face, faceIndex, faceCount }) {
     header,
     "p",
     "",
-    `${card.set_name || card.set?.toUpperCase() || "Unknown set"} · ${card.collector_number || "—"}`,
+    cardSubtitle(card),
   );
   item.append(header);
 
@@ -2555,7 +3010,7 @@ async function prepareBatchJob(job, batch, { stampOptions, copyrightRemoval }, s
       preparedKey,
       {
         stampOptions,
-        output: { ...output, backend: result.backend },
+        output: { ...output, backend: result.backend, aiSkipped: result.aiSkipped },
         curveMode,
         curveEnabled: result.curveEnabled,
         stampMode,
@@ -2661,7 +3116,7 @@ async function prepareAllImages() {
       preparedSection.hidden = false;
       return;
     }
-    setStatus("Search for cards with images before preparing them.", "error");
+    setStatus("Search for cards or add your own art before preparing.", "error");
     return;
   }
 
@@ -2783,13 +3238,15 @@ async function searchCards() {
   if (sanitized.type === "deck-list" && sanitized.queries.length === 0) {
     reconcilePreparedResults([]);
     setStatus(
-      `No card rows found. Rows should look like 4 Lightning Bolt or 1x Sol Ring (CMM) 395.${sanitized.skippedLines.length ? ` ${sanitized.skippedLines.length} line(s) were skipped.` : ""}`,
+      `No card rows found. Rows should look like 4 Lightning Bolt or 1x Sol Ring (CMM) 410.${sanitized.skippedLines.length ? ` ${sanitized.skippedLines.length} line(s) were skipped.` : ""}`,
       "error",
     );
     return;
   }
 
   const queries = sanitized.queries;
+  if (sanitized.type === "deck-list") rememberDeckCopies(sanitized.cards);
+  pruneCopies(queries);
   if (queryInput.value !== sanitized.normalizedText) {
     queryInput.value = sanitized.normalizedText;
     saveSearches();
@@ -2802,7 +3259,7 @@ async function searchCards() {
 
   const searchNotes = [];
   if (sanitized.duplicateCopies > 0) {
-    searchNotes.push(`Collapsed ${sanitized.duplicateCopies} duplicate deck copies.`);
+    searchNotes.push("Copies share one image; their number is kept for printing at home.");
   }
   if (sanitized.duplicateQueries > 0) {
     searchNotes.push(`Removed ${sanitized.duplicateQueries} duplicate search lines.`);
@@ -2825,7 +3282,7 @@ async function searchCards() {
   let cacheWarning = "";
   const isResuming = cachedSearchKey === searchKey;
   const completedQueries = isResuming
-    ? new Set(foundCards.map(({ query }) => query))
+    ? new Set(foundCards.filter(({ card }) => !card.custom).map(({ query }) => query))
     : new Set();
   const remainingQueries = queries.filter(
     (query) => !completedQueries.has(query),
@@ -2854,8 +3311,7 @@ async function searchCards() {
   if (isResuming) {
     results.querySelectorAll(".error-result").forEach((item) => item.remove());
   } else {
-    foundCards = [];
-    results.replaceChildren();
+    keepOnlyUploads();
   }
   if (!isResuming) {
     completedQueries.clear();
@@ -2952,7 +3408,7 @@ async function searchCards() {
       updateSearchProgress(countResults(), queries.length);
 
       try {
-        const card = batchResults.has(query)
+        const scryfallCard = batchResults.has(query)
           ? batchResults.get(query)
           : await findCard(query, signal, {
               onCacheHit: () => {
@@ -2982,15 +3438,18 @@ async function searchCards() {
                 );
               },
             });
-        const duplicateCard = foundCards.some(
+        // Art chosen for this exact printing earlier in the visit still applies.
+        const card = artOverrides.get(scryfallCard.id) || scryfallCard;
+        const duplicateCard = foundCards.find(
           (result) => result.card.id === card.id,
         );
         if (duplicateCard) {
+          mergeEntryCopies(duplicateCard, query);
           duplicateCards += 1;
           completedQueries.add(query);
           continue;
         }
-        foundCards.push({ card, query });
+        foundCards.push({ card, query, copies: copiesForQuery(query) });
         completedQueries.add(query);
         results.append(makeCardResult(card, query, matchNotes.get(query)));
         found += 1;
@@ -3013,7 +3472,12 @@ async function searchCards() {
     updateQueryCount();
   }
 
-  cachedSearchKey = foundCards.length > 0 ? searchKey : null;
+  // Uploads follow the searched cards in list order.
+  foundCards = [
+    ...foundCards.filter(({ card }) => !card.custom),
+    ...foundCards.filter(({ card }) => card.custom),
+  ];
+  cachedSearchKey = foundCards.some(({ card }) => !card.custom) ? searchKey : null;
   const finalSearchNote =
     searchNote +
     (duplicateCards
@@ -3046,17 +3510,17 @@ async function searchCards() {
           : "success",
     );
   }
-  if (found === 0 && failed === 0) appendEmptyState();
+  if (results.childElementCount === 0) appendEmptyState();
   sortResults();
   reconcilePreparedResults(queries);
 }
 
 function invalidateSearchResults() {
   clearRemovalHistory();
-  foundCards = [];
   cachedSearchKey = null;
-  results.replaceChildren();
-  appendEmptyState();
+  keepOnlyUploads();
+  if (foundCards.length === 0) appendEmptyState();
+  updateQueryCount();
   setStatus(
     "Search list changed. Search again to refresh the results and prepared images.",
   );
@@ -3104,6 +3568,16 @@ outputDpiSelect.addEventListener("change", () => {
 });
 selectAllButton.addEventListener("click", toggleSelectAllOutputs);
 downloadAllButton.addEventListener("click", downloadAllImages);
+pdfButton.addEventListener("click", createHomePrintPdf);
+for (const control of [pdfPaperSelect, pdfBleedSelect, pdfGuidesToggle]) {
+  control.addEventListener("change", saveHomePrintSettings);
+}
+customArtButton.addEventListener("click", () => customArtInput.click());
+customArtInput.addEventListener("change", async () => {
+  const files = [...(customArtInput.files || [])];
+  customArtInput.value = "";
+  if (files.length > 0) await addCustomCards(files);
+});
 cancelButton.addEventListener("click", () => activeController?.abort());
 exportButton.addEventListener("click", exportSearches);
 downloadSelectedButton.addEventListener("click", downloadSelectedImages);
@@ -3112,7 +3586,7 @@ function describeDeckImport(imported, source) {
   const notes = [];
   if (imported.duplicateCopies) {
     notes.push(
-      `Collapsed ${imported.duplicateCopies} duplicate ${imported.duplicateCopies === 1 ? "copy" : "copies"}.`,
+      "Copies share one image; their number is kept for printing at home.",
     );
   }
   const nameOnly = imported.cards.filter(({ hasSetCode }) => !hasSetCode).length;
@@ -3158,8 +3632,9 @@ function importDeckText(text, source) {
     return;
   }
   if (imported.cards.length === 0) {
-    throw new Error("No card rows found. Rows should look like 4 Lightning Bolt or 1x Sol Ring (CMM) 395.");
+    throw new Error("No card rows found. Rows should look like 4 Lightning Bolt or 1x Sol Ring (CMM) 410.");
   }
+  rememberDeckCopies(imported.cards);
   applyQueryText(imported.cards.map(({ query }) => query).join("\n"));
   const { message, kind } = describeDeckImport(imported, source);
   setStatus(message, kind);
@@ -3189,6 +3664,7 @@ queryInput.addEventListener("paste", (event) => {
   const imported = parseDeckText(text);
   if (imported.type !== "deck-list" || imported.cards.length === 0) return;
   event.preventDefault();
+  rememberDeckCopies(imported.cards);
   const queries = imported.cards.map(({ query }) => query).join("\n");
   const { selectionStart, selectionEnd, value } = queryInput;
   const before = value.slice(0, selectionStart);
@@ -3216,10 +3692,13 @@ cardListPanel.addEventListener("dragleave", (event) => {
 });
 cardListPanel.addEventListener("drop", async (event) => {
   cardListPanel.classList.remove("is-drop-target");
-  const [file] = event.dataTransfer?.files || [];
-  if (!file || activeController) return;
+  const files = [...(event.dataTransfer?.files || [])];
+  if (files.length === 0) return;
   event.preventDefault();
-  await importDeckFile(file);
+  if (activeController) return;
+  const images = files.filter(isImageFile);
+  if (images.length > 0) await addCustomCards(images);
+  else await importDeckFile(files[0]);
 });
 
 document.addEventListener("keydown", (event) => {
@@ -3247,5 +3726,6 @@ window.addEventListener("beforeunload", () => {
 });
 
 loadOutputSettings();
+loadHomePrintSettings();
 loadSearches();
 updateSelectionControls();

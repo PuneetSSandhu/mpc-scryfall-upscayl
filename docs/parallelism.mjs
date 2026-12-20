@@ -13,7 +13,7 @@
 // Each worker holds a 4x-upscaled card and the print image in memory, so the
 // count is also limited by the device's memory at the chosen DPI.
 
-import { outputSize } from "./print-geometry.mjs?v=3";
+import { outputSize } from "./print-geometry.mjs?v=4";
 
 export const MAX_GPU_WORKERS = 2;
 export const MAX_CPU_WORKERS = 4;

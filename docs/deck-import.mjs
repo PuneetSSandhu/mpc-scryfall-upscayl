@@ -119,6 +119,7 @@ export function parseDeckText(text) {
       isDeckList = true;
       if (cards.has(card.key)) {
         duplicateCopies += card.quantity;
+        cards.get(card.key).quantity += card.quantity;
       } else {
         duplicateCopies += card.quantity - 1;
         cards.set(card.key, card);

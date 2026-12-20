@@ -171,3 +171,8 @@ test("sanitizes pasted deck rows and duplicate search lines", async () => {
   assert.equal(searches.normalizedText, "Arcane Signet\nset:mh3 t:creature");
   assert.equal(searches.duplicateQueries, 1);
 });
+
+test("adds up copies of the same printing for home printing", () => {
+  const { cards } = parseDeckText("4 Lightning Bolt\n1 Sol Ring (CMM) 395\nSideboard\n2 Lightning Bolt");
+  assert.deepEqual(cards.map(({ quantity }) => quantity), [6, 1]);
+});

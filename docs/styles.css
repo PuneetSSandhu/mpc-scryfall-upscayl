@@ -924,6 +924,98 @@ textarea:disabled {
   font-size: 0.8rem;
 }
 
+.home-print {
+  padding-left: 16px;
+}
+
+.home-print h3,
+.home-print p {
+  margin: 0;
+}
+
+.home-print-intro {
+  flex: 1 1 220px;
+}
+
+.home-print-options {
+  gap: 10px 16px;
+}
+
+.home-print-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.home-print-field .select {
+  width: auto;
+}
+
+/* ---------- Custom art and copies ---------- */
+
+.custom-image {
+  display: grid;
+  gap: 4px;
+  margin-top: 8px;
+}
+
+.custom-image p {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 0.72rem;
+  line-height: 1.4;
+}
+
+.custom-image .custom-image-warning {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.face-panel > .custom-art-control {
+  margin-top: 8px;
+}
+
+.restore-scan {
+  margin: -4px 12px 10px;
+}
+
+.copies-control {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: auto;
+  padding: 8px 12px;
+  border-top: 1px solid var(--border);
+  color: var(--text-muted);
+  font-size: 0.75rem;
+}
+
+.copies-control + .card-result-footer {
+  margin-top: 0;
+}
+
+.copies-input {
+  width: 56px;
+  min-height: 28px;
+  padding: 0 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-sunken);
+  color: var(--text);
+  font: inherit;
+  text-align: center;
+}
+
+.copies-input:focus-visible {
+  border-color: var(--accent);
+  outline: 0;
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
 /* ---------- Card grids ---------- */
 
 .results-grid {
@@ -1362,6 +1454,11 @@ textarea:disabled {
 
 .card-image-link:hover .card-image {
   transform: scale(1.012);
+}
+
+/* Uploads of another shape are shown cropped, as they will print. */
+.card-image--custom {
+  object-fit: cover;
 }
 
 #prepared-results .card-image {

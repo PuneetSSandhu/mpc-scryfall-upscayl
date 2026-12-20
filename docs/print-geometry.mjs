@@ -4,9 +4,9 @@
 // output at MPC's aspect ratio, so the uploader neither stretches nor crops it.
 // 300 DPI is MPC's stated minimum and matches Scryfall's own scan resolution;
 // higher settings upscale the card.
-const CARD_SIZE_MM = { width: 63, height: 88 };
+export const CARD_SIZE_MM = { width: 63, height: 88 };
 const MPC_TEMPLATE_PX_AT_300_DPI = { width: 822, height: 1122 };
-const MPC_TEMPLATE_SIZE_MM = {
+export const MPC_TEMPLATE_SIZE_MM = {
   width: (MPC_TEMPLATE_PX_AT_300_DPI.width / 300) * 25.4,
   height: (MPC_TEMPLATE_PX_AT_300_DPI.height / 300) * 25.4,
 };
