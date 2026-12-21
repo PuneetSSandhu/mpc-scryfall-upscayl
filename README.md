@@ -112,7 +112,8 @@ The **Prepare print files** action:
      automatically, or switched per card), fills the bottom bleed and a curved
      band of the side bleed with the card's border color, so reflected artwork
      does not show under the border.
-   - **Security stamp:** paints over the oval or triangle stamp when requested.
+   - **Security stamp:** paints over the oval, triangle, acorn or circle
+     stamp when requested.
 
    Both are sized from the card's position in the final image, so they have
    the same shape at every DPI and antialiased edges at full resolution, and
@@ -138,8 +139,8 @@ Upscaling runs entirely in the browser with
 
 | Upscaler | Model | Best for |
 | --- | --- | --- |
-| AI · Real-ESRGAN general (default) | `realesr-general-x4v3` | Painted art, which is most cards |
-| AI · Real-ESRGAN illustration | `realesr-animevideov3` | Line art and flat illustration; about twice as fast |
+| AI · General (default) | `realesr-general-x4v3` | Painted art, which is most cards |
+| AI · Illustration | `realesr-animevideov3` | Line art and flat illustration; about twice as fast |
 
 - **Speed:** with WebGPU (current Chrome, Edge, Firefox and Safari) a card takes a few
   seconds on the GPU. Without it, the model runs on the CPU through
@@ -170,8 +171,11 @@ The runtime and models are served from [`docs/vendor/`](./docs/vendor/) and
 [`docs/models/`](./docs/models/); see the READMEs there for versions, licenses,
 and how the models were converted.
 
-The optional security-stamp control targets Scryfall-identified oval or
-triangular stamps. Each prepared face has its own override.
+The optional security-stamp switch removes every stamp Scryfall identifies as
+oval, triangle, acorn or circle. The known stamp outline is lined up with each image (foil
+stamps on photographed cards are often a little off), then filled with the
+colours right around it; an image that shows no stamp is left unchanged. Each
+prepared face has its own override.
 
 The optional **Remove copyright line** setting (off by default) fills the
 card's printed copyright line with the colour around it, but only where that

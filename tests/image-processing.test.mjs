@@ -87,7 +87,7 @@ test("takes the stamp shape only from Scryfall's security_stamp field", () => {
     { rarity: "rare", promo_types: ["universesbeyond"], frame: "2015" },
   ];
   // Stamps of a shape the remover does not paint over.
-  const otherShapes = ["acorn", "circle", "heart", "arena"].map((security_stamp) => ({
+  const otherShapes = ["heart", "arena"].map((security_stamp) => ({
     rarity: "mythic",
     security_stamp,
     frame: "2015",
@@ -109,10 +109,14 @@ test("decides stamp removal from the global settings and per-face override", asy
   const { stampToRemove } = await import("../docs/security-stamp.mjs");
   const rare = { rarity: "rare", security_stamp: "oval", frame: "2015" };
   const lair = { set: "sld", security_stamp: "triangle", frame: "2015" };
-  const all = { enabled: true, oval: true, triangle: true };
+  const all = { enabled: true };
   assert.equal(stampToRemove(rare, { stampOptions: all }), "oval");
   assert.equal(stampToRemove(lair, { stampOptions: all }), "triangle");
-  assert.equal(stampToRemove(rare, { stampOptions: { ...all, oval: false } }), null);
+  for (const security_stamp of ["acorn", "circle"]) {
+    const card = { rarity: "rare", security_stamp, frame: "2015" };
+    assert.equal(stampToRemove(card, { stampOptions: all }), security_stamp);
+    assert.equal(stampToRemove(card, { stampMode: "on" }), security_stamp);
+  }
   assert.equal(stampToRemove(rare, { stampOptions: { ...all, enabled: false } }), null);
   assert.equal(stampToRemove(rare, { stampOptions: all, stampMode: "off" }), null);
   assert.equal(stampToRemove(rare, { stampMode: "on" }), "oval");
@@ -120,15 +124,26 @@ test("decides stamp removal from the global settings and per-face override", asy
   assert.equal(stampToRemove({ rarity: "common", frame: "2015" }, { stampMode: "on" }), null);
 });
 
-test("scales the stamp outline with the print image", async () => {
-  const { securityStampShape } = await import("../docs/security-stamp.mjs");
-  const small = securityStampShape("oval", 822, 1122);
-  const large = securityStampShape("oval", 1644, 2244);
-  for (const key of ["centerX", "centerY", "radiusX", "radiusY"]) {
-    assert.ok(Math.abs(large[key] - small[key] * 2) < 1e-9, key);
+test("describes the stamp outlines in card units", async () => {
+  const { securityStampOutline } = await import("../docs/security-stamp.mjs");
+  const extent = (kind) => {
+    const { centerX, centerY, points } = securityStampOutline(kind);
+    const xs = points.map(({ x }) => centerX + x);
+    const ys = points.map(({ y }) => centerY + y);
+    return [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  };
+  // Measured on Scryfall's renders: oval 340-404 x 951-984, triangle
+  // 340-405 x 949-986.
+  const near = (actual, expected) => actual.forEach((value, index) =>
+    assert.ok(Math.abs(value - expected[index]) <= 1, `${actual} vs ${expected}`));
+  near(extent("oval"), [340, 404, 951, 984]);
+  near(extent("triangle"), [340, 405, 949, 986]);
+  near(extent("acorn"), [355, 390, 949, 986]);
+  near(extent("circle"), [355.5, 391.5, 932, 968]);
+  for (const kind of ["oval", "triangle", "acorn", "circle"]) {
+    for (const { nx, ny } of securityStampOutline(kind).points) {
+      assert.ok(Math.abs(Math.hypot(nx, ny) - 1) < 1e-9);
+    }
   }
-  const triangle = securityStampShape("triangle", 1644, 2244);
-  assert.equal(triangle.points.length, 3);
-  assert.ok(triangle.points[0][1] > triangle.points[1][1], "points downward");
-  assert.equal(securityStampShape(null, 822, 1122), null);
+  assert.equal(securityStampOutline(null), null);
 });

@@ -5,7 +5,7 @@ import {
   planBleed,
   prepareCardImage,
   RESIZE_ONLY,
-} from "./image-processing.js?v=71";
+} from "./image-processing.js?v=72";
 import { AI_UPSCALERS, DEFAULT_UPSCALER } from "./ai-upscaler.mjs?v=2";
 import { planWorkerCount } from "./parallelism.mjs?v=2";
 import { WorkerPool } from "./worker-pool.mjs?v=1";
@@ -20,11 +20,11 @@ import {
   isSecretLairCard,
   isExtendedArtCard,
   supportsSecurityStampRemoval,
-} from "./security-stamp.mjs?v=10";
+} from "./security-stamp.mjs?v=11";
 import {
   preparedFaceGroupKey,
   preparedImageKey,
-} from "./prepared-image-key.mjs?v=5";
+} from "./prepared-image-key.mjs?v=6";
 import {
   makePrintingQuery,
   parseDeckText,
@@ -100,9 +100,6 @@ const PDF_JPEG_QUALITY = 0.93;
 const SORT_KEY = "mpc-card-sort-v1";
 const PREPARE_PACE_KEY = "mpc-prepare-pace-v1";
 const stampRemovalToggle = document.querySelector("#remove-security-stamps");
-const stampTypeOptions = document.querySelector("#stamp-types");
-const ovalStampToggle = document.querySelector("#remove-oval-stamp");
-const triangleStampToggle = document.querySelector("#remove-triangle-stamp");
 const copyrightRemovalToggle = document.querySelector("#remove-copyright");
 const cancelButton = document.querySelector("#cancel-button");
 const upscalerSelect = document.querySelector("#upscaler-select");
@@ -203,8 +200,6 @@ function updateQueryCount() {
   copyrightRemovalToggle.disabled = activeController !== null;
   upscalerSelect.disabled = activeController !== null;
   outputDpiSelect.disabled = activeController !== null;
-  stampTypeOptions.disabled =
-    !stampRemovalToggle.checked || activeController !== null;
   exportButton.disabled = count === 0 || activeController !== null;
   queryInput.disabled = activeController !== null;
   importInput.disabled = activeController !== null;
@@ -2614,7 +2609,7 @@ function makePreparedError(label, error) {
 // worker running it.
 const imagePool = new WorkerPool({
   createWorker: () =>
-    new Worker(new URL("./image-worker.js?v=70", import.meta.url), { type: "module" }),
+    new Worker(new URL("./image-worker.js?v=71", import.meta.url), { type: "module" }),
   stallTimeoutMs: WORKER_IDLE_TIMEOUT_MS,
   stallMessage: "Image processing stopped responding. Try again, or choose Standard resize.",
 });
@@ -3068,11 +3063,7 @@ async function prepareBatchJob(job, batch, { stampOptions, copyrightRemoval }, s
 
 async function prepareAllImages() {
   if (activeController) return;
-  const stampOptions = {
-    enabled: stampRemovalToggle.checked,
-    oval: ovalStampToggle.checked,
-    triangle: triangleStampToggle.checked,
-  };
+  const stampOptions = { enabled: stampRemovalToggle.checked };
   const copyrightRemoval = copyrightRemovalToggle.checked;
   const output = getOutputOptions();
   // Faces that failed last time are tried again below, so their errors go.

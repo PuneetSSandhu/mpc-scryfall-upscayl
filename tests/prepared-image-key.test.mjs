@@ -8,7 +8,7 @@ import {
 
 const card = { id: "card-1" };
 const face = { image_uris: { png: "https://example.test/card.png" } };
-const disabled = { enabled: false, oval: false, triangle: false };
+const disabled = { enabled: false };
 
 test("recognizes an unchanged prepared face with the same stamp settings", () => {
   assert.equal(
@@ -17,7 +17,7 @@ test("recognizes an unchanged prepared face with the same stamp settings", () =>
   );
 });
 
-test("separates changed faces, images, and enabled stamp types", () => {
+test("separates changed faces, images, and stamp removal", () => {
   const base = preparedImageKey(card, face, 0, disabled);
   assert.notEqual(
     base,
@@ -35,11 +35,7 @@ test("separates changed faces, images, and enabled stamp types", () => {
   );
   assert.notEqual(
     base,
-    preparedImageKey(card, face, 0, {
-      enabled: true,
-      oval: true,
-      triangle: false,
-    }),
+    preparedImageKey(card, face, 0, { enabled: true }),
   );
   assert.notEqual(
     base,
@@ -48,25 +44,6 @@ test("separates changed faces, images, and enabled stamp types", () => {
   assert.notEqual(
     base,
     preparedImageKey(card, face, 0, disabled, "auto", "on"),
-  );
-});
-
-test("ignores stamp choices while stamp removal is disabled", () => {
-  assert.equal(
-    preparedImageKey(card, face, 0, disabled),
-    preparedImageKey(card, face, 0, {
-      enabled: false,
-      oval: true,
-      triangle: true,
-    }),
-  );
-  assert.equal(
-    preparedFaceGroupKey(card, disabled),
-    preparedFaceGroupKey(card, {
-      enabled: false,
-      oval: true,
-      triangle: true,
-    }),
   );
 });
 

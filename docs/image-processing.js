@@ -3,7 +3,6 @@ import {
   bottomBorderColor,
   bottomBorderTop,
   fillBottomBorder,
-  medianColor,
 } from "./mirrored-bottom-border.mjs?v=10";
 import { detectBottomCurve } from "./bottom-curve-detector.mjs?v=5";
 import {
@@ -23,9 +22,9 @@ import { fillSolidRegion } from "./solid-region-fill.mjs?v=1";
 import {
   isSecretLairCard,
   isExtendedArtCard,
-  securityStampShape,
   stampToRemove,
-} from "./security-stamp.mjs?v=10";
+} from "./security-stamp.mjs?v=11";
+import { removeSecurityStamp, stampSearchArea } from "./stamp-removal.mjs?v=1";
 
 export const RESIZE_ONLY = "resize";
 
@@ -168,18 +167,16 @@ function standardPad(imageData, pad, color) {
   return canvas;
 }
 
-function paintSecurityStamp(context, shape, color) {
-  context.fillStyle = `rgb(${color.map((channel) => Math.round(channel)).join(" ")})`;
-  context.beginPath();
-  if (shape.kind === "oval") {
-    context.ellipse(shape.centerX, shape.centerY, shape.radiusX, shape.radiusY, 0, 0, Math.PI * 2);
-  } else {
-    const [first, ...rest] = shape.points;
-    context.moveTo(...first);
-    for (const point of rest) context.lineTo(...point);
-    context.closePath();
-  }
-  context.fill();
+// Paints over the stamp in a card occupying `cardBox`; only the pixels around
+// the stamp are read. Returns whether the image showed one.
+function removeCanvasStamp(context, cardBox, kind) {
+  const { canvas } = context;
+  const area = stampSearchArea(cardBox, canvas.width, canvas.height);
+  const patch = context.getImageData(area.x, area.y, area.width, area.height);
+  const local = { ...cardBox, x: cardBox.x - area.x, y: cardBox.y - area.y };
+  if (removeSecurityStamp(patch, local, kind).length === 0) return false;
+  context.putImageData(patch, area.x, area.y);
+  return true;
 }
 
 // The card's printed copyright line as a pixel box, in an image where the
@@ -319,41 +316,26 @@ async function finishPrintImage(canvas, card, maskInfo, options, baseBlob = null
     height: maskInfo.card.height * height,
   };
   const context = canvas.getContext("2d", { willReadFrequently: true });
-  const stampShape = plan.stamp ? securityStampShape(plan.stamp, width, height) : null;
-  if (plan.curve || stampShape) {
+  if (plan.curve) {
     // Only the lower part of the image can change, so read just that band.
-    const stampTop = stampShape ? height * 0.85 : height;
-    const colorTop = cardBox.y + cardBox.height * 0.96;
     const bandTop = Math.max(0, Math.floor(Math.min(
-      plan.curve ? bottomBorderTop(cardBox) : height,
-      stampTop,
-      colorTop,
+      bottomBorderTop(cardBox),
+      cardBox.y + cardBox.height * 0.96,
     )) - 1);
     const band = context.getImageData(0, bandTop, width, height - bandTop);
     const bandCard = { ...cardBox, y: cardBox.y - bandTop };
-    const cardBottom = bandCard.y + bandCard.height;
-    // Same region the stamp colour was always taken from: the card's lowest
-    // ~3% of rows across its middle half.
-    const stampColor = stampShape
-      ? medianColor(
-          band,
-          bandCard.x + bandCard.width * 0.25,
-          cardBottom - bandCard.height * (32 / 1040),
-          bandCard.x + bandCard.width * 0.75,
-          cardBottom,
-        ) || [0, 0, 0]
-      : null;
-    if (plan.curve) {
-      fillBottomBorder(band, bandCard, bottomBorderColor(band, bandCard));
-      context.putImageData(band, 0, bandTop);
-    }
-    if (stampShape) paintSecurityStamp(context, stampShape, stampColor);
+    fillBottomBorder(band, bandCard, bottomBorderColor(band, bandCard));
+    context.putImageData(band, 0, bandTop);
   }
+  const stampPainted = Boolean(plan.stamp) && removeCanvasStamp(context, cardBox, plan.stamp);
   // Checked again at print resolution, so the upscaled border decides.
   const copyrightRemoved = plan.copyright && fillCanvasRegion(context, copyrightBox(card, cardBox), cardBox, {
     cleanUpAfterSolid: card.frame !== "2015",
   });
-  if (!plan.curve && !stampShape && !copyrightRemoved) return unchangedResult(base, maskInfo);
+  if (!plan.curve && !stampPainted && !copyrightRemoved) {
+    // The stamp option stays on even when this scan shows no stamp.
+    return { ...unchangedResult(base, maskInfo), stampRemoved: Boolean(plan.stamp) };
+  }
 
   return {
     blob: await encodePrintPng(canvas, dpi),
@@ -393,7 +375,7 @@ export async function prepareCardImage(
   card,
   {
     signal,
-    stampOptions = { enabled: false, oval: false, triangle: false },
+    stampOptions = { enabled: false },
     curveMode = "auto",
     stampMode = "auto",
     copyrightRemoval = false,
@@ -540,7 +522,7 @@ export async function applyCardMasks(
   card,
   maskInfo,
   {
-    stampOptions = { enabled: false, oval: false, triangle: false },
+    stampOptions = { enabled: false },
     curveMode = "auto",
     stampMode = "auto",
     copyrightRemoval = false,

@@ -20,8 +20,7 @@ export function preparedImageKey(
     card.id,
     faceIndex,
     face.image_uris?.png || face.image_uris?.large,
-    Boolean(stampOptions.enabled && stampOptions.oval),
-    Boolean(stampOptions.enabled && stampOptions.triangle),
+    Boolean(stampOptions.enabled),
     curveMode,
     stampMode,
     Boolean(removal),
@@ -33,8 +32,7 @@ export function preparedImageKey(
 export function preparedFaceGroupKey(card, stampOptions, output = null, copyrightRemoval = false) {
   return JSON.stringify([
     card.id,
-    Boolean(stampOptions.enabled && stampOptions.oval),
-    Boolean(stampOptions.enabled && stampOptions.triangle),
+    Boolean(stampOptions.enabled),
     Boolean(copyrightRemoval),
     ...outputParts(output),
   ]);

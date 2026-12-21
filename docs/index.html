@@ -141,8 +141,8 @@
     </script>
     <link rel="icon" href="./favicon.svg?v=3" type="image/svg+xml">
     <script src="./theme.js?v=3"></script>
-    <link rel="stylesheet" href="./styles.css?v=40">
-    <script type="module" src="./app.js?v=120"></script>
+    <link rel="stylesheet" href="./styles.css?v=41">
+    <script type="module" src="./app.js?v=122"></script>
   </head>
   <body>
     <div class="page-shell">
@@ -258,54 +258,49 @@
               <h2 id="settings-heading">Print settings</h2>
             </div>
 
-            <div class="field">
-              <label class="field-label" for="upscaler-select">Upscaler</label>
-              <select id="upscaler-select" class="select">
-                <option value="realesr-general-x4v3">AI · Real-ESRGAN general (best for painted art)</option>
-                <option value="realesr-animevideov3">AI · Real-ESRGAN illustration (about 2× faster)</option>
-                <option value="resize">Standard resize (no AI, fastest)</option>
-              </select>
+            <div class="settings-group" role="group" aria-labelledby="image-settings-heading">
+              <h3 id="image-settings-heading" class="settings-group-heading">Image</h3>
+
+              <div class="field">
+                <label class="field-label" for="output-dpi-select">Print resolution</label>
+                <select id="output-dpi-select" class="select" aria-describedby="output-dpi-hint">
+                  <option value="300">300 DPI · 822 × 1122 px (minimum)</option>
+                  <option value="600">600 DPI · 1644 × 2244 px (default)</option>
+                  <option value="800">800 DPI · 2192 × 2992 px</option>
+                  <option value="1200">1200 DPI · 3288 × 4488 px (large)</option>
+                </select>
+                <p id="output-dpi-hint" class="field-hint">
+                  300 DPI matches Scryfall's scans; higher settings upscale the card.
+                </p>
+              </div>
+
+              <div class="field">
+                <label class="field-label" for="upscaler-select">Upscaler</label>
+                <select id="upscaler-select" class="select">
+                  <option value="realesr-general-x4v3">AI · General (painted art)</option>
+                  <option value="realesr-animevideov3">AI · Illustration (2× faster)</option>
+                  <option value="resize">Standard resize (no AI)</option>
+                </select>
+              </div>
             </div>
 
-            <div class="field">
-              <label class="field-label" for="output-dpi-select">Print resolution</label>
-              <select id="output-dpi-select" class="select" aria-describedby="output-dpi-hint">
-                <option value="300">300 DPI · 822 × 1122 px (MPC minimum)</option>
-                <option value="600">600 DPI · 1644 × 2244 px (default)</option>
-                <option value="800">800 DPI · 2192 × 2992 px</option>
-                <option value="1200">1200 DPI · 3288 × 4488 px (large files)</option>
-              </select>
-              <p id="output-dpi-hint" class="field-hint">
-                300 DPI matches Scryfall's scans; higher settings upscale the card.
-              </p>
-            </div>
+            <div class="settings-group" role="group" aria-labelledby="cleanup-settings-heading">
+              <h3 id="cleanup-settings-heading" class="settings-group-heading">Clean up</h3>
 
-            <div class="field">
               <label class="switch" for="remove-security-stamps">
                 <span>Remove security stamps</span>
-                <input id="remove-security-stamps" type="checkbox" role="switch" aria-controls="stamp-types">
+                <input id="remove-security-stamps" type="checkbox" role="switch">
               </label>
-              <fieldset id="stamp-types" class="switch-group" disabled>
-                <legend class="sr-only">Stamp types to remove</legend>
-                <label class="switch" for="remove-oval-stamp">
-                  <span>Oval</span>
-                  <input id="remove-oval-stamp" type="checkbox" role="switch" checked>
-                </label>
-                <label class="switch" for="remove-triangle-stamp">
-                  <span>Triangle</span>
-                  <input id="remove-triangle-stamp" type="checkbox" role="switch" checked>
-                </label>
-              </fieldset>
-            </div>
 
-            <div class="field">
-              <label class="switch" for="remove-copyright">
-                <span>Remove copyright line</span>
-                <input id="remove-copyright" type="checkbox" role="switch" aria-describedby="remove-copyright-hint" checked>
-              </label>
-              <p id="remove-copyright-hint" class="field-hint">
-                Only where it is printed on a plain border; textured frames are left as printed.
-              </p>
+              <div class="field">
+                <label class="switch" for="remove-copyright">
+                  <span>Remove copyright line</span>
+                  <input id="remove-copyright" type="checkbox" role="switch" aria-describedby="remove-copyright-hint" checked>
+                </label>
+                <p id="remove-copyright-hint" class="field-hint">
+                  Only where it is printed on a plain border; textured frames are left as printed.
+                </p>
+              </div>
             </div>
 
             <p id="prepare-summary" class="prepare-summary" aria-live="polite">Add cards to your list to get started.</p>
